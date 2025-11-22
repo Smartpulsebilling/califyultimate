@@ -1,0 +1,39 @@
+═══════════════════════════════════════════════════════════════
+  QUICK GIT PUSH COMMANDS - Copy & Paste These
+═══════════════════════════════════════════════════════════════
+
+Open PowerShell in: c:\Users\hp\Desktop\aidialer
+
+Then copy and paste ALL these commands at once:
+
+───────────────────────────────────────────────────────────────
+git init
+git config user.name "CalifyUltimate"
+git config user.email "your@email.com"
+git remote add origin https://github.com/CalifyUltimate/Califyultimateaidialer.git
+git add .
+git commit -m "feat: CalifyUltimate AI Dialer - Production Ready
+
+Complete multi-tenant SaaS platform:
+- AI & Manual calling with Twilio
+- Fixed conference bridge (two-way audio)
+- Recording & transcription storage
+- Inbound call routing
+- Phone number management
+- Subscription & billing system
+- Campaign management
+- Full deployment guide"
+git branch -M main
+git push -u origin main
+───────────────────────────────────────────────────────────────
+
+NOTES:
+1. Replace "your@email.com" with your actual email
+2. You'll need GitHub Personal Access Token for password
+3. Generate token: https://github.com/settings/tokens
+
+═══════════════════════════════════════════════════════════════
+
+ALTERNATIVE: Just double-click PUSH_TO_GITHUB.bat
+
+═══════════════════════════════════════════════════════════════

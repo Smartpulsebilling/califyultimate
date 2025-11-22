@@ -1,0 +1,503 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model User {
+  id              String        @id @default(uuid())
+  email           String        @unique
+  passwordHash    String
+  firstName       String
+  lastName        String
+  role            UserRole      @default(AGENT)
+  status          UserStatus    @default(ACTIVE)
+  organizationId  String?
+  createdAt       DateTime      @default(now())
+  updatedAt       DateTime      @updatedAt
+  lastLoginAt     DateTime?
+  auditLogs       AuditLog[]
+  callSessions    CallSession[]
+  campaigns       Campaign[]
+  messagesSent    Message[]
+  assignedNumbers PhoneNumber[]
+  organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([email])
+  @@index([organizationId])
+  @@index([role])
+}
+
+model Organization {
+  id             String        @id @default(uuid())
+  name           String
+  slug           String        @unique
+  domain         String?
+  status         OrgStatus     @default(TRIAL)
+  logoUrl        String?
+  primaryColor   String        @default("#3B82F6")
+  contactEmail   String
+  contactPhone   String?
+  address        String?
+  subscriptionId String?       @unique
+  createdAt      DateTime      @default(now())
+  updatedAt      DateTime      @updatedAt
+  callSessions   CallSession[]
+  campaigns      Campaign[]
+  leads          Lead[]
+  messages       Message[]
+  subscription   Subscription? @relation(fields: [subscriptionId], references: [id])
+  payments       Payment[]
+  phoneNumbers   PhoneNumber[]
+  users          User[]
+  voicemails     Voicemail[]
+
+  @@index([slug])
+  @@index([status])
+}
+
+model Subscription {
+  id                   String             @id @default(uuid())
+  plan                 SubscriptionPlan   @default(FREE)
+  status               SubscriptionStatus @default(TRIALING)
+  billingInterval      BillingInterval    @default(MONTHLY)
+  pricePerMonth        Decimal            @default(0)
+  currency             String             @default("USD")
+  maxUsers             Int                @default(1)
+  maxPhoneNumbers      Int                @default(0)
+  maxCallMinutes       Int                @default(0)
+  maxAICalls           Int                @default(0)
+  currentUsers         Int                @default(0)
+  currentPhoneNumbers  Int                @default(0)
+  usedCallMinutes      Int                @default(0)
+  usedAICalls          Int                @default(0)
+  stripeCustomerId     String?
+  stripeSubscriptionId String?
+  stripePriceId        String?
+  bankAccountId        String?
+  trialEndsAt          DateTime?
+  currentPeriodStart   DateTime?
+  currentPeriodEnd     DateTime?
+  cancelledAt          DateTime?
+  createdAt            DateTime           @default(now())
+  updatedAt            DateTime           @updatedAt
+  organization         Organization?
+  payments             Payment[]
+
+  @@index([status])
+  @@index([plan])
+}
+
+model Payment {
+  id                    String        @id @default(uuid())
+  organizationId        String
+  subscriptionId        String
+  amount                Decimal
+  currency              String        @default("USD")
+  status                PaymentStatus @default(PENDING)
+  method                PaymentMethod @default(CARD)
+  stripePaymentIntentId String?
+  stripeInvoiceId       String?
+  description           String?
+  failureReason         String?
+  paidAt                DateTime?
+  createdAt             DateTime      @default(now())
+  updatedAt             DateTime      @updatedAt
+  organization          Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  subscription          Subscription  @relation(fields: [subscriptionId], references: [id])
+
+  @@index([organizationId])
+  @@index([status])
+}
+
+model PhoneNumber {
+  id               String        @id @default(uuid())
+  phoneNumber      String        @unique
+  friendlyName     String?
+  type             NumberType    @default(LOCAL)
+  country          String        @default("US")
+  status           NumberStatus  @default(AVAILABLE)
+  twilioSid        String?       @unique
+  organizationId   String
+  assignedToUserId String?
+  voiceEnabled     Boolean       @default(true)
+  smsEnabled       Boolean       @default(true)
+  mmsEnabled       Boolean       @default(false)
+  monthlyPrice     Decimal       @default(0)
+  purchasedAt      DateTime      @default(now())
+  releasedAt       DateTime?
+  createdAt        DateTime      @default(now())
+  updatedAt        DateTime      @updatedAt
+  callSessions     CallSession[]
+  messages         Message[]
+  assignedToUser   User?         @relation(fields: [assignedToUserId], references: [id])
+  organization     Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  voicemails       Voicemail[]
+
+  @@index([phoneNumber])
+  @@index([organizationId])
+  @@index([assignedToUserId])
+}
+
+model CallSession {
+  id                String           @id @default(uuid())
+  type              CallType         @default(MANUAL)
+  direction         CallDirection    @default(OUTBOUND)
+  status            CallStatus       @default(INITIATED)
+  disposition       CallDisposition?
+  fromNumber        String
+  toNumber          String
+  organizationId    String
+  userId            String
+  phoneNumberId     String?
+  campaignId        String?
+  leadId            String?
+  duration          Int              @default(0)
+  recordingUrl      String?
+  recordingSid      String?
+  transcription     String?
+  aiScriptUsed      String?
+  aiResponseLog     Json?
+  voicemailDetected Boolean          @default(false)
+  twilioCallSid     String?          @unique
+  notes             String?
+  tags              String[]
+  startedAt         DateTime?
+  answeredAt        DateTime?
+  endedAt           DateTime?
+  createdAt         DateTime         @default(now())
+  updatedAt         DateTime         @updatedAt
+  campaign          Campaign?        @relation(fields: [campaignId], references: [id])
+  lead              Lead?            @relation(fields: [leadId], references: [id])
+  organization      Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  phoneNumber       PhoneNumber?     @relation(fields: [phoneNumberId], references: [id])
+  user              User             @relation(fields: [userId], references: [id])
+
+  @@index([organizationId])
+  @@index([userId])
+  @@index([campaignId])
+  @@index([status])
+  @@index([type])
+  @@index([createdAt])
+}
+
+model Lead {
+  id              String         @id @default(uuid())
+  firstName       String
+  lastName        String?
+  email           String?
+  phoneNumber     String
+  company         String?
+  jobTitle        String?
+  status          LeadStatus     @default(NEW)
+  source          String?
+  tags            String[]
+  customFields    Json?
+  organizationId  String
+  notes           String?
+  lastContactedAt DateTime?
+  createdAt       DateTime       @default(now())
+  updatedAt       DateTime       @updatedAt
+  callSessions    CallSession[]
+  campaignLeads   CampaignLead[]
+  organization    Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  messages        Message[]
+
+  @@index([organizationId])
+  @@index([phoneNumber])
+  @@index([status])
+}
+
+model Campaign {
+  id                String         @id @default(uuid())
+  name              String
+  description       String?
+  status            CampaignStatus @default(DRAFT)
+  aiScript          String
+  aiVoiceId         String?
+  startTime         DateTime?
+  endTime           DateTime?
+  timeZone          String         @default("UTC")
+  callStartHour     Int            @default(9)
+  callEndHour       Int            @default(17)
+  maxRetries        Int            @default(2)
+  retryDelayMinutes Int            @default(60)
+  skipVoicemail     Boolean        @default(true)
+  recordCalls       Boolean        @default(true)
+  callsPerHour      Int            @default(30)
+  organizationId    String
+  createdById       String
+  totalLeads        Int            @default(0)
+  completedCalls    Int            @default(0)
+  successfulCalls   Int            @default(0)
+  failedCalls       Int            @default(0)
+  voicemails        Int            @default(0)
+  createdAt         DateTime       @default(now())
+  updatedAt         DateTime       @updatedAt
+  callSessions      CallSession[]
+  createdBy         User           @relation(fields: [createdById], references: [id])
+  organization      Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  leads             CampaignLead[]
+
+  @@index([organizationId])
+  @@index([status])
+  @@index([createdById])
+}
+
+model CampaignLead {
+  id            String    @id @default(uuid())
+  campaignId    String
+  leadId        String
+  attempts      Int       @default(0)
+  lastAttemptAt DateTime?
+  nextAttemptAt DateTime?
+  completed     Boolean   @default(false)
+  successful    Boolean   @default(false)
+  createdAt     DateTime  @default(now())
+  updatedAt     DateTime  @updatedAt
+  campaign      Campaign  @relation(fields: [campaignId], references: [id], onDelete: Cascade)
+  lead          Lead      @relation(fields: [leadId], references: [id], onDelete: Cascade)
+
+  @@unique([campaignId, leadId])
+  @@index([campaignId])
+  @@index([leadId])
+  @@index([nextAttemptAt])
+}
+
+model Voicemail {
+  id             String          @id @default(uuid())
+  fromNumber     String
+  toNumber       String
+  duration       Int             @default(0)
+  recordingUrl   String
+  transcription  String?
+  status         VoicemailStatus @default(NEW)
+  organizationId String
+  phoneNumberId  String?
+  twilioSid      String?         @unique
+  receivedAt     DateTime        @default(now())
+  readAt         DateTime?
+  createdAt      DateTime        @default(now())
+  updatedAt      DateTime        @updatedAt
+  organization   Organization    @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  phoneNumber    PhoneNumber?    @relation(fields: [phoneNumberId], references: [id])
+
+  @@index([organizationId])
+  @@index([status])
+  @@index([receivedAt])
+}
+
+model Message {
+  id             String           @id @default(uuid())
+  body           String
+  direction      MessageDirection @default(OUTBOUND)
+  status         MessageStatus    @default(QUEUED)
+  fromNumber     String
+  toNumber       String
+  organizationId String
+  phoneNumberId  String?
+  sentById       String?
+  leadId         String?
+  mediaUrls      String[]
+  twilioSid      String?          @unique
+  errorMessage   String?
+  sentAt         DateTime?
+  deliveredAt    DateTime?
+  createdAt      DateTime         @default(now())
+  updatedAt      DateTime         @updatedAt
+  lead           Lead?            @relation(fields: [leadId], references: [id])
+  organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  phoneNumber    PhoneNumber?     @relation(fields: [phoneNumberId], references: [id])
+  sentBy         User?            @relation(fields: [sentById], references: [id])
+
+  @@index([organizationId])
+  @@index([leadId])
+  @@index([direction])
+  @@index([createdAt])
+}
+
+model AuditLog {
+  id         String      @id @default(uuid())
+  action     AuditAction
+  entityType String
+  entityId   String
+  userId     String?
+  ipAddress  String?
+  userAgent  String?
+  metadata   Json?
+  createdAt  DateTime    @default(now())
+  user       User?       @relation(fields: [userId], references: [id])
+
+  @@index([userId])
+  @@index([action])
+  @@index([entityType])
+  @@index([createdAt])
+}
+
+enum UserRole {
+  SUPERADMIN
+  ORG_ADMIN
+  AGENT
+}
+
+enum UserStatus {
+  ACTIVE
+  SUSPENDED
+  DELETED
+}
+
+enum OrgStatus {
+  TRIAL
+  ACTIVE
+  SUSPENDED
+  CANCELLED
+}
+
+enum SubscriptionPlan {
+  FREE
+  STARTER
+  PROFESSIONAL
+  ENTERPRISE
+  CUSTOM
+}
+
+enum SubscriptionStatus {
+  TRIALING
+  ACTIVE
+  PAST_DUE
+  CANCELLED
+  UNPAID
+}
+
+enum BillingInterval {
+  MONTHLY
+  YEARLY
+}
+
+enum PaymentStatus {
+  PENDING
+  SUCCEEDED
+  FAILED
+  REFUNDED
+}
+
+enum PaymentMethod {
+  CARD
+  BANK_ACCOUNT
+  ACH
+}
+
+enum NumberStatus {
+  AVAILABLE
+  ASSIGNED
+  SUSPENDED
+  RELEASED
+}
+
+enum NumberType {
+  LOCAL
+  TOLL_FREE
+  MOBILE
+}
+
+enum CallType {
+  MANUAL
+  AI
+}
+
+enum CallDirection {
+  OUTBOUND
+  INBOUND
+}
+
+enum CallStatus {
+  INITIATED
+  RINGING
+  IN_PROGRESS
+  COMPLETED
+  FAILED
+  NO_ANSWER
+  BUSY
+  VOICEMAIL
+  CANCELLED
+}
+
+enum CallDisposition {
+  ANSWERED
+  NO_ANSWER
+  VOICEMAIL
+  BUSY
+  FAILED
+  WRONG_NUMBER
+  DO_NOT_CALL
+  CALLBACK_REQUESTED
+  INTERESTED
+  NOT_INTERESTED
+}
+
+enum LeadStatus {
+  NEW
+  CONTACTED
+  QUALIFIED
+  NOT_QUALIFIED
+  CALLBACK
+  DO_NOT_CALL
+  CONVERTED
+}
+
+enum CampaignStatus {
+  DRAFT
+  SCHEDULED
+  RUNNING
+  PAUSED
+  COMPLETED
+  CANCELLED
+}
+
+enum VoicemailStatus {
+  NEW
+  READ
+  ARCHIVED
+  DELETED
+}
+
+enum MessageDirection {
+  OUTBOUND
+  INBOUND
+}
+
+enum MessageStatus {
+  QUEUED
+  SENT
+  DELIVERED
+  FAILED
+  RECEIVED
+}
+
+enum AuditAction {
+  USER_CREATED
+  USER_UPDATED
+  USER_DELETED
+  USER_LOGIN
+  USER_LOGOUT
+  ORG_CREATED
+  ORG_UPDATED
+  ORG_SUSPENDED
+  NUMBER_PURCHASED
+  NUMBER_ASSIGNED
+  NUMBER_RELEASED
+  CALL_STARTED
+  CALL_ENDED
+  CAMPAIGN_CREATED
+  CAMPAIGN_STARTED
+  CAMPAIGN_PAUSED
+  CAMPAIGN_COMPLETED
+  SUBSCRIPTION_CREATED
+  SUBSCRIPTION_UPDATED
+  SUBSCRIPTION_CANCELLED
+  PAYMENT_SUCCEEDED
+  PAYMENT_FAILED
+}

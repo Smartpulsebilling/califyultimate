@@ -1,0 +1,121 @@
+═══════════════════════════════════════════════════════════════
+  CALIFYULTIMATE - QUICK DEPLOY TO smartpulsebilling.com
+═══════════════════════════════════════════════════════════════
+
+STEP 1: ADD DNS RECORDS (Your Domain Registrar)
+──────────────────────────────────────────────────────────────
+Type: A    Name: @      Value: 151.241.228.160
+Type: A    Name: www    Value: 151.241.228.160
+
+Verify: https://dnschecker.org/?query=smartpulsebilling.com
+
+═══════════════════════════════════════════════════════════════
+
+STEP 2: CONNECT TO VPS
+──────────────────────────────────────────────────────────────
+ssh root@151.241.228.160
+Password: Jg6+Ji%su8
+
+IMPORTANT: Change password!
+passwd
+
+═══════════════════════════════════════════════════════════════
+
+STEP 3: RUN DEPLOYMENT SCRIPT
+──────────────────────────────────────────────────────────────
+Copy the entire bash script from:
+DEPLOY_TO_SMARTPULSEBILLING.md
+
+Paste into SSH terminal and press Enter
+
+═══════════════════════════════════════════════════════════════
+
+STEP 4: UPLOAD FILES (When Prompted)
+──────────────────────────────────────────────────────────────
+Open NEW PowerShell window:
+
+cd c:\Users\hp\Desktop\aidialer
+scp -r backend root@151.241.228.160:/var/www/aidialer/
+scp -r frontend root@151.241.228.160:/var/www/aidialer/
+
+Press Enter in SSH to continue
+
+═══════════════════════════════════════════════════════════════
+
+STEP 5: UPDATE TWILIO CREDENTIALS (When Prompted)
+──────────────────────────────────────────────────────────────
+nano /var/www/aidialer/backend/.env
+
+Update:
+- TWILIO_ACCOUNT_SID
+- TWILIO_AUTH_TOKEN
+- TWILIO_PHONE_NUMBER
+- TWILIO_TWIML_APP_SID
+
+Save: Ctrl+X, Y, Enter
+Press Enter in SSH to continue
+
+═══════════════════════════════════════════════════════════════
+
+STEP 6: CONFIGURE TWILIO CONSOLE
+──────────────────────────────────────────────────────────────
+A. TwiML App:
+   https://console.twilio.com/us1/develop/voice/manage/twiml-apps
+
+   Request URL: https://smartpulsebilling.com/api/voice/connect
+   Method: POST
+
+B. Phone Number:
+   https://console.twilio.com/us1/develop/phone-numbers/manage/active
+
+   Voice URL: https://smartpulsebilling.com/api/webhooks/twilio/incoming
+   Status Callback: https://smartpulsebilling.com/api/webhooks/twilio/status
+
+═══════════════════════════════════════════════════════════════
+
+STEP 7: VERIFY DEPLOYMENT
+──────────────────────────────────────────────────────────────
+pm2 status
+curl https://smartpulsebilling.com/api/health
+
+Open browser: https://smartpulsebilling.com
+
+═══════════════════════════════════════════════════════════════
+
+USEFUL COMMANDS
+──────────────────────────────────────────────────────────────
+View logs:        pm2 logs califyultimate-backend
+Restart backend:  pm2 restart califyultimate-backend
+Check Nginx:      systemctl status nginx
+View SSL cert:    certbot certificates
+Connect to DB:    sudo -u postgres psql califyultimate
+
+═══════════════════════════════════════════════════════════════
+
+TROUBLESHOOTING
+──────────────────────────────────────────────────────────────
+SSL fails?        Wait 30 min for DNS, then run:
+                  certbot --nginx -d smartpulsebilling.com -d www.smartpulsebilling.com
+
+Backend fails?    pm2 logs califyultimate-backend --lines 100
+
+Frontend blank?   cd /var/www/aidialer/frontend
+                  VITE_API_URL=https://smartpulsebilling.com/api npm run build
+                  systemctl reload nginx
+
+═══════════════════════════════════════════════════════════════
+
+SUCCESS! 🎉
+──────────────────────────────────────────────────────────────
+Your app: https://smartpulsebilling.com
+API: https://smartpulsebilling.com/api/health
+
+All critical issues FIXED:
+✅ Conference bridge
+✅ AI scripts from database
+✅ Recordings saved
+✅ Transcriptions saved
+✅ Inbound routing
+✅ Phone number management
+
+═══════════════════════════════════════════════════════════════
