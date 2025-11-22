@@ -5,8 +5,20 @@
 
 import { Router, Request, Response } from 'express';
 import { authenticate, requireOrgAdmin, requireOrganization } from '../middleware/auth';
+import Stripe from 'stripe';
 
 const router = Router();
+
+// Initialize Stripe
+const stripe = process.env.STRIPE_SECRET_KEY
+  ? new Stripe(process.env.STRIPE_SECRET_KEY, { apiVersion: '2024-12-18.acacia' })
+  : null;
+
+if (!stripe) {
+  console.warn('⚠️  Stripe not configured. Payment processing will not work.');
+} else {
+  console.log('✅ Stripe initialized');
+}
 
 // All routes require authentication
 router.use(authenticate);
@@ -131,29 +143,74 @@ router.post('/subscribe', requireOrgAdmin, async (req: Request, res: Response): 
 
     const limits = planLimits[plan];
 
-    // TODO: Integrate with Stripe
-    // const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
-    //
-    // // Create or retrieve customer
-    // if (!org.subscription?.stripeCustomerId) {
-    //   const customer = await stripe.customers.create({
-    //     email: org.contactEmail,
-    //     metadata: { organizationId: org.id },
-    //   });
-    //   stripeCustomerId = customer.id;
-    // }
-    //
-    // // Attach payment method
-    // await stripe.paymentMethods.attach(paymentMethodId, {
-    //   customer: stripeCustomerId,
-    // });
-    //
-    // // Create subscription
-    // const stripeSubscription = await stripe.subscriptions.create({
-    //   customer: stripeCustomerId,
-    //   items: [{ price: process.env[`STRIPE_${plan}_PRICE_ID`] }],
-    //   default_payment_method: paymentMethodId,
-    // });
+    // Stripe integration
+    let stripeCustomerId = org.subscription?.stripeCustomerId || null;
+    let stripeSubscriptionId = org.subscription?.stripeSubscriptionId || null;
+
+    if (stripe && paymentMethodId) {
+      try {
+        // Create or retrieve customer
+        if (!stripeCustomerId) {
+          const customer = await stripe.customers.create({
+            email: org.contactEmail || req.user!.email,
+            name: org.name,
+            metadata: { organizationId: org.id },
+          });
+          stripeCustomerId = customer.id;
+          console.log(`✅ Created Stripe customer: ${stripeCustomerId}`);
+        }
+
+        // Attach payment method to customer
+        await stripe.paymentMethods.attach(paymentMethodId, {
+          customer: stripeCustomerId,
+        });
+
+        // Set as default payment method
+        await stripe.customers.update(stripeCustomerId, {
+          invoice_settings: {
+            default_payment_method: paymentMethodId,
+          },
+        });
+
+        console.log(`✅ Attached payment method to customer`);
+
+        // Get the stripe price ID for the plan
+        const stripePriceId = process.env[`STRIPE_${plan}_PRICE_ID`];
+
+        if (!stripePriceId) {
+          console.warn(`⚠️  No Stripe price ID configured for plan ${plan}`);
+        } else {
+          // Cancel existing subscription if upgrading/downgrading
+          if (stripeSubscriptionId) {
+            await stripe.subscriptions.cancel(stripeSubscriptionId);
+            console.log(`✅ Cancelled previous subscription: ${stripeSubscriptionId}`);
+          }
+
+          // Create new subscription
+          const stripeSubscription = await stripe.subscriptions.create({
+            customer: stripeCustomerId,
+            items: [{ price: stripePriceId }],
+            default_payment_method: paymentMethodId,
+            metadata: {
+              organizationId: org.id,
+              plan: plan,
+            },
+          });
+
+          stripeSubscriptionId = stripeSubscription.id;
+          console.log(`✅ Created Stripe subscription: ${stripeSubscriptionId}`);
+        }
+      } catch (stripeError: any) {
+        console.error('❌ Stripe error:', stripeError.message);
+        res.status(400).json({
+          success: false,
+          error: `Payment processing failed: ${stripeError.message}`,
+        });
+        return;
+      }
+    } else if (!stripe) {
+      console.warn('⚠️  Stripe not configured, creating subscription without payment processing');
+    }
 
     // Update or create subscription
     const subscription = await req.db.subscription.upsert({
@@ -169,6 +226,8 @@ router.post('/subscribe', requireOrgAdmin, async (req: Request, res: Response): 
         maxAICalls: limits.maxAICalls,
         currentPeriodStart: new Date(),
         currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+        stripeCustomerId: stripeCustomerId,
+        stripeSubscriptionId: stripeSubscriptionId,
       },
       update: {
         plan,
@@ -179,6 +238,8 @@ router.post('/subscribe', requireOrgAdmin, async (req: Request, res: Response): 
         maxPhoneNumbers: limits.maxPhoneNumbers,
         maxCallMinutes: limits.maxCallMinutes,
         maxAICalls: limits.maxAICalls,
+        stripeCustomerId: stripeCustomerId,
+        stripeSubscriptionId: stripeSubscriptionId,
       },
     });
 
@@ -193,7 +254,7 @@ router.post('/subscribe', requireOrgAdmin, async (req: Request, res: Response): 
     res.json({
       success: true,
       data: { subscription },
-      message: 'Integrate Stripe for real payment processing',
+      message: stripe ? 'Subscription created successfully' : 'Subscription created (Stripe not configured)',
     });
   } catch (error) {
     console.error('Subscribe error:', error);
@@ -224,26 +285,65 @@ router.post('/payment-method', requireOrgAdmin, async (req: Request, res: Respon
       return;
     }
 
-    // TODO: Integrate with Stripe
-    // const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
-    //
-    // if (type === 'CARD') {
-    //   // Attach card payment method
-    //   await stripe.paymentMethods.attach(paymentMethodId, {
-    //     customer: stripeCustomerId,
-    //   });
-    // } else if (type === 'BANK_ACCOUNT') {
-    //   // Setup ACH/Bank transfer
-    //   const bankAccount = await stripe.customers.createSource(stripeCustomerId, {
-    //     source: bankAccountDetails.token,
-    //   });
-    // }
-
-    res.json({
-      success: true,
-      message: 'Payment method added successfully',
-      note: 'Integrate Stripe for real payment processing',
+    const org = await req.db.organization.findUnique({
+      where: { id: req.user!.organizationId! },
+      include: { subscription: true },
     });
+
+    if (!org) {
+      res.status(404).json({
+        success: false,
+        error: 'Organization not found',
+      });
+      return;
+    }
+
+    if (stripe && org.subscription?.stripeCustomerId) {
+      try {
+        if (type === 'CARD' && paymentMethodId) {
+          // Attach card payment method
+          await stripe.paymentMethods.attach(paymentMethodId, {
+            customer: org.subscription.stripeCustomerId,
+          });
+
+          // Set as default payment method
+          await stripe.customers.update(org.subscription.stripeCustomerId, {
+            invoice_settings: {
+              default_payment_method: paymentMethodId,
+            },
+          });
+
+          console.log(`✅ Added card payment method for customer ${org.subscription.stripeCustomerId}`);
+        } else if (type === 'BANK_ACCOUNT' && bankAccountDetails) {
+          // Setup ACH/Bank transfer
+          const bankAccount = await stripe.customers.createSource(
+            org.subscription.stripeCustomerId,
+            {
+              source: bankAccountDetails.token,
+            }
+          );
+
+          console.log(`✅ Added bank account for customer ${org.subscription.stripeCustomerId}`);
+        }
+
+        res.json({
+          success: true,
+          message: 'Payment method added successfully',
+        });
+      } catch (stripeError: any) {
+        console.error('❌ Stripe payment method error:', stripeError.message);
+        res.status(400).json({
+          success: false,
+          error: `Failed to add payment method: ${stripeError.message}`,
+        });
+      }
+    } else {
+      res.json({
+        success: true,
+        message: 'Payment method added (Stripe not configured)',
+        note: 'Configure Stripe for real payment processing',
+      });
+    }
   } catch (error) {
     console.error('Add payment method error:', error);
     res.status(500).json({
@@ -320,11 +420,16 @@ router.post('/cancel', requireOrgAdmin, async (req: Request, res: Response): Pro
       return;
     }
 
-    // TODO: Cancel in Stripe
-    // const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
-    // if (org.subscription.stripeSubscriptionId) {
-    //   await stripe.subscriptions.cancel(org.subscription.stripeSubscriptionId);
-    // }
+    // Cancel in Stripe
+    if (stripe && org.subscription.stripeSubscriptionId) {
+      try {
+        await stripe.subscriptions.cancel(org.subscription.stripeSubscriptionId);
+        console.log(`✅ Cancelled Stripe subscription: ${org.subscription.stripeSubscriptionId}`);
+      } catch (stripeError: any) {
+        console.error('⚠️  Failed to cancel Stripe subscription:', stripeError.message);
+        // Continue anyway to mark as cancelled in database
+      }
+    }
 
     await req.db.subscription.update({
       where: { id: org.subscription.id },
@@ -354,30 +459,149 @@ router.post('/cancel', requireOrgAdmin, async (req: Request, res: Response): Pro
 /**
  * POST /api/billing/webhook
  * Handle Stripe webhook events
+ * Note: This route should NOT have authentication middleware
  */
 router.post('/webhook', async (req: Request, res: Response): Promise<void> => {
+  if (!stripe) {
+    res.status(400).json({ error: 'Stripe not configured' });
+    return;
+  }
+
   try {
-    // TODO: Verify Stripe signature
-    // const stripe = require('stripe')(process.env.STRIPE_SECRET_KEY);
-    // const sig = req.headers['stripe-signature'];
-    // const event = stripe.webhooks.constructEvent(req.body, sig, process.env.STRIPE_WEBHOOK_SECRET);
+    const sig = req.headers['stripe-signature'] as string;
+    const webhookSecret = process.env.STRIPE_WEBHOOK_SECRET;
+
+    if (!webhookSecret) {
+      console.warn('⚠️  STRIPE_WEBHOOK_SECRET not configured');
+      res.json({ received: true, note: 'Webhook secret not configured' });
+      return;
+    }
+
+    // Verify Stripe signature
+    let event: Stripe.Event;
+    try {
+      event = stripe.webhooks.constructEvent(req.body, sig, webhookSecret);
+    } catch (err: any) {
+      console.error('⚠️  Webhook signature verification failed:', err.message);
+      res.status(400).json({ error: `Webhook Error: ${err.message}` });
+      return;
+    }
+
+    console.log(`📨 Received Stripe webhook: ${event.type}`);
 
     // Handle different event types
-    // switch (event.type) {
-    //   case 'payment_intent.succeeded':
-    //     // Handle successful payment
-    //     break;
-    //   case 'payment_intent.payment_failed':
-    //     // Handle failed payment
-    //     break;
-    //   case 'customer.subscription.updated':
-    //     // Handle subscription update
-    //     break;
-    // }
+    switch (event.type) {
+      case 'payment_intent.succeeded':
+        {
+          const paymentIntent = event.data.object as Stripe.PaymentIntent;
+          console.log(`✅ Payment succeeded: ${paymentIntent.id}`);
+
+          // Record payment in database
+          const customerId = paymentIntent.customer as string;
+          const subscription = await req.db.subscription.findFirst({
+            where: { stripeCustomerId: customerId },
+            include: { organization: true },
+          });
+
+          if (subscription && subscription.organization) {
+            await req.db.payment.create({
+              data: {
+                organizationId: subscription.organization.id,
+                subscriptionId: subscription.id,
+                amount: paymentIntent.amount / 100, // Convert from cents
+                currency: paymentIntent.currency.toUpperCase(),
+                status: 'COMPLETED',
+                method: 'CARD',
+                stripePaymentIntentId: paymentIntent.id,
+                description: `Payment for ${subscription.plan} plan`,
+                paidAt: new Date(),
+              },
+            });
+            console.log(`✅ Recorded payment for org: ${subscription.organization.name}`);
+          }
+        }
+        break;
+
+      case 'payment_intent.payment_failed':
+        {
+          const paymentIntent = event.data.object as Stripe.PaymentIntent;
+          console.error(`❌ Payment failed: ${paymentIntent.id}`);
+
+          const customerId = paymentIntent.customer as string;
+          const subscription = await req.db.subscription.findFirst({
+            where: { stripeCustomerId: customerId },
+            include: { organization: true },
+          });
+
+          if (subscription && subscription.organization) {
+            await req.db.payment.create({
+              data: {
+                organizationId: subscription.organization.id,
+                subscriptionId: subscription.id,
+                amount: paymentIntent.amount / 100,
+                currency: paymentIntent.currency.toUpperCase(),
+                status: 'FAILED',
+                method: 'CARD',
+                stripePaymentIntentId: paymentIntent.id,
+                description: `Failed payment for ${subscription.plan} plan`,
+                failureReason: paymentIntent.last_payment_error?.message,
+              },
+            });
+          }
+        }
+        break;
+
+      case 'customer.subscription.updated':
+        {
+          const subscription = event.data.object as Stripe.Subscription;
+          console.log(`🔄 Subscription updated: ${subscription.id}`);
+
+          const dbSubscription = await req.db.subscription.findFirst({
+            where: { stripeSubscriptionId: subscription.id },
+          });
+
+          if (dbSubscription) {
+            await req.db.subscription.update({
+              where: { id: dbSubscription.id },
+              data: {
+                status: subscription.status === 'active' ? 'ACTIVE' : 'CANCELLED',
+                currentPeriodStart: new Date(subscription.current_period_start * 1000),
+                currentPeriodEnd: new Date(subscription.current_period_end * 1000),
+              },
+            });
+            console.log(`✅ Updated subscription status: ${subscription.status}`);
+          }
+        }
+        break;
+
+      case 'customer.subscription.deleted':
+        {
+          const subscription = event.data.object as Stripe.Subscription;
+          console.log(`🗑️  Subscription deleted: ${subscription.id}`);
+
+          const dbSubscription = await req.db.subscription.findFirst({
+            where: { stripeSubscriptionId: subscription.id },
+          });
+
+          if (dbSubscription) {
+            await req.db.subscription.update({
+              where: { id: dbSubscription.id },
+              data: {
+                status: 'CANCELLED',
+                cancelledAt: new Date(),
+              },
+            });
+          }
+        }
+        break;
+
+      default:
+        console.log(`ℹ️  Unhandled event type: ${event.type}`);
+    }
 
     res.json({ received: true });
   } catch (error) {
-    console.error('Webhook error:', error);
+    console.error('❌ Webhook error:', error);
     res.status(400).json({
       success: false,
       error: 'Webhook processing failed',
