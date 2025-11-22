@@ -7,9 +7,8 @@ import { useState, useEffect, useRef } from 'react';
 import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, ArrowLeft, Clipboard, X, Trash2, List, CreditCard, Bot, Sparkles, PhoneMissed, PhoneIncoming, PhoneOutgoing } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Device } from '@twilio/voice-sdk';
-import { sessionsAPI, numbersAPI } from '../services/api';
+import { sessionsAPI, numbersAPI, voiceAPI } from '../services/api';
 import toast from 'react-hot-toast';
-import axios from 'axios';
 
 export default function DialerPage() {
   const navigate = useNavigate();
@@ -46,10 +45,7 @@ export default function DialerPage() {
     const initTwilioDevice = async () => {
       try {
         console.log('🎙️ Initializing Twilio Device...');
-        const token = localStorage.getItem('token');
-        const response = await axios.get('https://smartpulsebilling.com/api/voice/token', {
-          headers: { 'Authorization': `Bearer ${token}` }
-        });
+        const response = await voiceAPI.getToken();
 
         if (response.data.success) {
           const { token: twilioToken, identity } = response.data.data;

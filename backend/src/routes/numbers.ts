@@ -281,14 +281,19 @@ router.delete('/:id', requireOrgAdmin, async (req: Request, res: Response): Prom
       return;
     }
 
-    // TODO: Release from Twilio
-    // const twilio = require('twilio');
-    // const client = twilio(process.env.TWILIO_ACCOUNT_SID, process.env.TWILIO_AUTH_TOKEN);
-    // if (number.twilioSid) {
-    //   await client.incomingPhoneNumbers(number.twilioSid).remove();
-    // }
+    // Release from Twilio if it has a SID
+    if (number.twilioSid) {
+      try {
+        const { twilioService } = await import('../services/twilioService');
+        await twilioService.releaseNumber(number.twilioSid);
+        console.log(`✅ Released number from Twilio: ${number.phoneNumber}`);
+      } catch (twilioError: any) {
+        console.error('⚠️  Failed to release from Twilio:', twilioError.message);
+        // Continue anyway to mark as released in database
+      }
+    }
 
-    // Mark as released
+    // Mark as released in database
     await req.db.phoneNumber.update({
       where: { id },
       data: {

@@ -281,6 +281,24 @@ class TwilioService {
   }
 
   /**
+   * Release a phone number from Twilio
+   */
+  async releaseNumber(twilioSid: string): Promise<boolean> {
+    if (!client) {
+      throw new Error('Twilio client not initialized');
+    }
+
+    try {
+      await client.incomingPhoneNumbers(twilioSid).remove();
+      console.log(`✅ Phone number released: ${twilioSid}`);
+      return true;
+    } catch (error: any) {
+      console.error('❌ Failed to release number:', error.message);
+      throw new Error(`Failed to release number: ${error.message}`);
+    }
+  }
+
+  /**
    * Generate Twilio Access Token for browser client
    * Allows browser to connect as a Twilio client device for audio
    */

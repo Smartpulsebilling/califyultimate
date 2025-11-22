@@ -163,6 +163,15 @@ export const usersAPI = {
 };
 
 // ============================================
+// VOICE/TWILIO ENDPOINTS
+// ============================================
+
+export const voiceAPI = {
+  getToken: () => api.get('/voice/token'),
+  connect: (data) => api.post('/voice/connect', data),
+};
+
+// ============================================
 // SUPERADMIN ENDPOINTS
 // ============================================
 
