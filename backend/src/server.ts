@@ -25,6 +25,9 @@ import campaignsRoutes from './routes/campaigns';
 import superadminRoutes from './routes/superadmin';
 import webhooksRoutes from './routes/webhooks';
 import voiceRoutes from './routes/voice';
+import contactsRoutes from './routes/contacts';
+import conversationsRoutes from './routes/conversations';
+import messagesRoutes from './routes/messages';
 
 // Load environment variables
 dotenv.config();
@@ -102,6 +105,9 @@ app.use('/api/campaigns', campaignsRoutes);
 app.use('/api/superadmin', superadminRoutes);
 app.use('/api/webhooks', webhooksRoutes);
 app.use('/api/voice', voiceRoutes);
+app.use('/api/contacts', contactsRoutes);
+app.use('/api/conversations', conversationsRoutes);
+app.use('/api/messages', messagesRoutes);
 
 // 404 Handler
 app.use((req: Request, res: Response) => {

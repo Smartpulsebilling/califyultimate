@@ -385,6 +385,91 @@ class TwilioService {
       throw new Error(`Failed to add participant: ${error.message}`);
     }
   }
+
+  /**
+   * Send SMS/MMS message
+   */
+  async sendSMS(options: {
+    to: string;
+    from: string;
+    body: string;
+    mediaUrls?: string[];
+  }): Promise<any> {
+    if (!client) {
+      throw new Error('Twilio client not initialized');
+    }
+
+    console.log('💬 [TWILIO] Sending SMS...');
+    console.log('💬 [TWILIO] TO:', options.to);
+    console.log('💬 [TWILIO] FROM:', options.from);
+    console.log('💬 [TWILIO] BODY:', options.body);
+
+    try {
+      const message = await client.messages.create({
+        to: options.to,
+        from: options.from,
+        body: options.body,
+        mediaUrl: options.mediaUrls,
+        statusCallback: `${webhookUrl}/sms-status`,
+      });
+
+      console.log('✅ [TWILIO] SMS sent successfully!');
+      console.log('✅ [TWILIO] Message SID:', message.sid);
+      console.log('✅ [TWILIO] Status:', message.status);
+
+      return {
+        messageSid: message.sid,
+        status: message.status,
+        from: message.from,
+        to: message.to,
+        body: message.body,
+        dateCreated: message.dateCreated,
+      };
+    } catch (error: any) {
+      console.error('❌ [TWILIO] SMS failed!');
+      console.error('❌ [TWILIO] Error Code:', error.code);
+      console.error('❌ [TWILIO] Error Message:', error.message);
+
+      let userFriendlyMessage = error.message;
+      if (error.code === 21211) {
+        userFriendlyMessage = 'Invalid phone number format. Please use E.164 format (e.g., +14155551234).';
+      } else if (error.code === 21614) {
+        userFriendlyMessage = 'The destination number is not valid or cannot receive SMS.';
+      } else if (error.code === 21408) {
+        userFriendlyMessage = 'Permission denied. The FROM number may not have SMS capability.';
+      }
+
+      throw new Error(userFriendlyMessage);
+    }
+  }
+
+  /**
+   * Get SMS message details by SID
+   */
+  async getSMS(messageSid: string): Promise<any> {
+    if (!client) {
+      throw new Error('Twilio client not initialized');
+    }
+
+    try {
+      const message = await client.messages(messageSid).fetch();
+
+      return {
+        messageSid: message.sid,
+        status: message.status,
+        from: message.from,
+        to: message.to,
+        body: message.body,
+        dateCreated: message.dateCreated,
+        dateSent: message.dateSent,
+        errorCode: message.errorCode,
+        errorMessage: message.errorMessage,
+      };
+    } catch (error: any) {
+      console.error('❌ Failed to fetch SMS:', error.message);
+      return null;
+    }
+  }
 }
 
 export const twilioService = new TwilioService();

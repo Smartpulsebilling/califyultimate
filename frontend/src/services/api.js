@@ -172,6 +172,47 @@ export const voiceAPI = {
 };
 
 // ============================================
+// CONTACTS ENDPOINTS
+// ============================================
+
+export const contactsAPI = {
+  getAll: (params) => api.get('/contacts', { params }),
+  getById: (id) => api.get(`/contacts/${id}`),
+  create: (data) => api.post('/contacts', data),
+  update: (id, data) => api.put(`/contacts/${id}`, data),
+  delete: (id) => api.delete(`/contacts/${id}`),
+  search: (query) => api.get('/contacts/search', { params: { q: query } }),
+  toggleFavorite: (id) => api.post(`/contacts/${id}/favorite`),
+};
+
+// ============================================
+// CONVERSATIONS ENDPOINTS
+// ============================================
+
+export const conversationsAPI = {
+  getAll: (params) => api.get('/conversations', { params }),
+  getById: (id) => api.get(`/conversations/${id}`),
+  create: (contactId) => api.post('/conversations', { contactId }),
+  markAsRead: (id) => api.put(`/conversations/${id}/read`),
+  archive: (id) => api.delete(`/conversations/${id}`),
+  search: (query) => api.get('/conversations/search', { params: { q: query } }),
+};
+
+// ============================================
+// MESSAGES ENDPOINTS
+// ============================================
+
+export const messagesAPI = {
+  send: (data) => api.post('/messages/send', data),
+  getByConversation: (conversationId, params) =>
+    api.get('/messages', { params: { conversationId, ...params } }),
+  getById: (id) => api.get(`/messages/${id}`),
+  markAsRead: (id) => api.patch(`/messages/${id}/read`),
+  delete: (id) => api.delete(`/messages/${id}`),
+  getNew: (params) => api.get('/messages/new', { params }),
+};
+
+// ============================================
 // SUPERADMIN ENDPOINTS
 // ============================================
 

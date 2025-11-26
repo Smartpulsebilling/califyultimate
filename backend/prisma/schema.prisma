@@ -24,6 +24,7 @@ model User {
   campaigns       Campaign[]
   messagesSent    Message[]
   assignedNumbers PhoneNumber[]
+  contactsCreated Contact[]
   organization    Organization? @relation(fields: [organizationId], references: [id], onDelete: Cascade)
 
   @@index([email])
@@ -32,28 +33,30 @@ model User {
 }
 
 model Organization {
-  id             String        @id @default(uuid())
+  id             String         @id @default(uuid())
   name           String
-  slug           String        @unique
+  slug           String         @unique
   domain         String?
-  status         OrgStatus     @default(TRIAL)
+  status         OrgStatus      @default(TRIAL)
   logoUrl        String?
-  primaryColor   String        @default("#3B82F6")
+  primaryColor   String         @default("#3B82F6")
   contactEmail   String
   contactPhone   String?
   address        String?
-  subscriptionId String?       @unique
-  createdAt      DateTime      @default(now())
-  updatedAt      DateTime      @updatedAt
+  subscriptionId String?        @unique
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
   callSessions   CallSession[]
   campaigns      Campaign[]
   leads          Lead[]
   messages       Message[]
-  subscription   Subscription? @relation(fields: [subscriptionId], references: [id])
+  subscription   Subscription?  @relation(fields: [subscriptionId], references: [id])
   payments       Payment[]
   phoneNumbers   PhoneNumber[]
   users          User[]
   voicemails     Voicemail[]
+  contacts       Contact[]
+  conversations  Conversation[]
 
   @@index([slug])
   @@index([status])
@@ -155,6 +158,8 @@ model CallSession {
   phoneNumberId     String?
   campaignId        String?
   leadId            String?
+  contactId         String?
+  conversationId    String?
   duration          Int              @default(0)
   recordingUrl      String?
   recordingSid      String?
@@ -172,6 +177,8 @@ model CallSession {
   updatedAt         DateTime         @updatedAt
   campaign          Campaign?        @relation(fields: [campaignId], references: [id])
   lead              Lead?            @relation(fields: [leadId], references: [id])
+  contact           Contact?         @relation(fields: [contactId], references: [id])
+  conversation      Conversation?    @relation(fields: [conversationId], references: [id])
   organization      Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   phoneNumber       PhoneNumber?     @relation(fields: [phoneNumberId], references: [id])
   user              User             @relation(fields: [userId], references: [id])
@@ -179,6 +186,8 @@ model CallSession {
   @@index([organizationId])
   @@index([userId])
   @@index([campaignId])
+  @@index([contactId])
+  @@index([conversationId])
   @@index([status])
   @@index([type])
   @@index([createdAt])
@@ -295,28 +304,77 @@ model Message {
   body           String
   direction      MessageDirection @default(OUTBOUND)
   status         MessageStatus    @default(QUEUED)
+  type           MessageType      @default(SMS)
   fromNumber     String
   toNumber       String
   organizationId String
   phoneNumberId  String?
   sentById       String?
   leadId         String?
+  conversationId String?
   mediaUrls      String[]
   twilioSid      String?          @unique
   errorMessage   String?
   sentAt         DateTime?
   deliveredAt    DateTime?
+  readAt         DateTime?
   createdAt      DateTime         @default(now())
   updatedAt      DateTime         @updatedAt
   lead           Lead?            @relation(fields: [leadId], references: [id])
+  conversation   Conversation?    @relation(fields: [conversationId], references: [id])
   organization   Organization     @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   phoneNumber    PhoneNumber?     @relation(fields: [phoneNumberId], references: [id])
   sentBy         User?            @relation(fields: [sentById], references: [id])
 
   @@index([organizationId])
   @@index([leadId])
+  @@index([conversationId])
   @@index([direction])
   @@index([createdAt])
+}
+
+model Contact {
+  id             String         @id @default(uuid())
+  organizationId String
+  phoneNumber    String
+  name           String?
+  email          String?
+  avatar         String?
+  notes          String?
+  tags           String[]
+  favorite       Boolean        @default(false)
+  createdById    String
+  createdAt      DateTime       @default(now())
+  updatedAt      DateTime       @updatedAt
+  organization   Organization   @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  createdBy      User           @relation(fields: [createdById], references: [id])
+  conversations  Conversation[]
+  callSessions   CallSession[]
+
+  @@unique([organizationId, phoneNumber])
+  @@index([organizationId])
+  @@index([phoneNumber])
+  @@index([createdById])
+}
+
+model Conversation {
+  id                 String        @id @default(uuid())
+  organizationId     String
+  contactId          String
+  lastMessageAt      DateTime      @default(now())
+  lastMessagePreview String?
+  unreadCount        Int           @default(0)
+  archived           Boolean       @default(false)
+  createdAt          DateTime      @default(now())
+  updatedAt          DateTime      @updatedAt
+  organization       Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  contact            Contact       @relation(fields: [contactId], references: [id], onDelete: Cascade)
+  messages           Message[]
+  callSessions       CallSession[]
+
+  @@index([organizationId])
+  @@index([contactId])
+  @@index([lastMessageAt])
 }
 
 model AuditLog {
@@ -475,6 +533,12 @@ enum MessageStatus {
   DELIVERED
   FAILED
   RECEIVED
+}
+
+enum MessageType {
+  SMS
+  MMS
+  INTERNAL
 }
 
 enum AuditAction {

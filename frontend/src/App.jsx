@@ -11,6 +11,7 @@ import HeroCalify from './components/HeroCalify';
 import Login from './pages/Login';
 import OrgDashboard from './pages/OrgDashboard';
 import DialerPage from './pages/DialerPage';
+import MessagingPage from './pages/MessagingPage';
 import CampaignPage from './pages/CampaignPage';
 import { Toaster } from 'react-hot-toast';
 
@@ -31,6 +32,16 @@ function App() {
             element={
               <ProtectedRoute>
                 <OrgDashboard />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Messaging (Google Voice-style) */}
+          <Route
+            path="/messaging"
+            element={
+              <ProtectedRoute>
+                <MessagingPage />
               </ProtectedRoute>
             }
           />
