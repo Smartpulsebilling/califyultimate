@@ -56,7 +56,9 @@ Core entities in `backend/prisma/schema.prisma`:
 - **Campaign**: AI dialer campaigns with scheduling and analytics
 - **Lead**: CRM contact management with status tracking
 - **Payment**: Billing transactions (Stripe + Bank Account)
-- **Message**: SMS/MMS messaging
+- **Message**: SMS/MMS messaging with delivery tracking
+- **Contact**: Contact management (name, phone, email, notes, favorites)
+- **Conversation**: Message threads linking contacts to message history
 - **Voicemail**: Voicemail detection and management
 - **AuditLog**: Complete audit trail of actions
 
@@ -78,6 +80,9 @@ Core entities in `backend/prisma/schema.prisma`:
 - `superadmin.ts` - Platform administration
 - `webhooks.ts` - Twilio webhooks for call events
 - `voice.ts` - TwiML generation for voice calls
+- `contacts.ts` - Contact CRUD, search, favorites
+- `conversations.ts` - Conversation management for messaging
+- `messages.ts` - SMS/MMS sending, receiving, Twilio webhooks
 
 **Middleware** (in `backend/src/middleware/`):
 - `auth.ts` - JWT authentication with role-based access control
@@ -95,9 +100,16 @@ Core entities in `backend/prisma/schema.prisma`:
 **Pages** (in `frontend/src/pages/`):
 - `Login.jsx` - Authentication (login/registration)
 - `OrgDashboard.jsx` - Organization dashboard with metrics
-- `DialerPage.jsx` - Manual and AI calling interface
+- `DialerPage.jsx` - Google Voice-style dialer with 3-panel layout
+- `MessagingPage.jsx` - Google Voice-style messaging (SMS/MMS)
 - `CampaignPage.jsx` - Campaign management
 - `SuperAdminDashboard.jsx` - Platform administration
+
+**Messaging Components** (in `frontend/src/components/messaging/`):
+- `ConversationsList.jsx` - Left panel: conversation list with search
+- `ChatWindow.jsx` - Center panel: message history and composer
+- `DialpadPanel.jsx` - Right panel: dialpad with call controls
+- `ContactAvatar.jsx` - Avatar display component
 
 **Context** (in `frontend/src/context/`):
 - `AuthContext.jsx` - Authentication state, token management, auto-login on refresh
@@ -111,7 +123,7 @@ Core entities in `backend/prisma/schema.prisma`:
 - Centralized axios instance with interceptors
 - Automatic JWT token attachment to requests
 - Auto token refresh on 401 errors
-- Organized API methods: `authAPI`, `orgAPI`, `sessionsAPI`, `campaignsAPI`, `billingAPI`, `numbersAPI`
+- Organized API methods: `authAPI`, `orgAPI`, `sessionsAPI`, `campaignsAPI`, `billingAPI`, `numbersAPI`, `contactsAPI`, `conversationsAPI`, `messagesAPI`, `voiceAPI`
 
 ### Key Integration Points
 
@@ -144,6 +156,18 @@ Core entities in `backend/prisma/schema.prisma`:
 5. If voicemail detected, call ends; if human, plays AI script
 6. Recording and transcription sent to respective webhooks
 7. Status updates processed same as manual calls
+
+**SMS/MMS Messaging Flow**:
+1. *Sending*: User composes message in ChatWindow → `POST /api/messages/send`
+2. Backend verifies FROM number belongs to org, creates/finds Contact & Conversation
+3. Backend calls `twilioService.sendSMS()` → Twilio sends message
+4. Message saved to database with `twilioSid`
+5. Delivery status updates via webhook `POST /api/messages/webhooks/twilio/sms-status`
+
+6. *Receiving*: Twilio receives inbound SMS → webhook `POST /api/messages/webhooks/twilio/sms`
+7. Backend finds org by TO number, creates Contact if new
+8. Message saved as INBOUND, conversation `unreadCount` incremented
+9. Frontend polls for new messages or receives via WebSocket (future)
 
 **Multi-Tenant Data Access**:
 - Middleware extracts `organizationId` from JWT token
@@ -261,14 +285,32 @@ Dark futuristic theme with:
 - Configure production environment variables
 - Run migrations: `npm run prisma:deploy`
 
+## Production Deployment
+
+**VPS Details:**
+- IP: 151.241.228.160
+- Project Path: `/var/www/aidialer`
+- PM2 Process: `califyultimate-backend`
+- SSH Key: `~/.ssh/id_rsa_vps`
+
+**Deploy Commands:**
+```bash
+# SSH into server
+ssh -i ~/.ssh/id_rsa_vps root@151.241.228.160
+
+# On server - update and restart
+cd /var/www/aidialer
+git pull origin main
+cd backend && npm install && npx prisma migrate deploy && npx prisma generate
+pm2 restart califyultimate-backend
+cd ../frontend && npm install && npm run build
+```
+
 ## Known Issues and TODOs
 
 ### Critical Issues to Fix:
 
-1. **Conference Bridge Incomplete** (`backend/src/routes/webhooks.ts`)
-   - Manual calls create conference but browser connection TwiML endpoint is missing
-   - Frontend calls `device.connect({ params: { conferenceName }})` but no backend handler exists
-   - **Impact**: Browser may fail to join manual calls
+1. ~~**Conference Bridge Incomplete**~~ ✅ FIXED - `/api/voice/connect` endpoint now exists
 
 2. **AI Script Not Retrieved from Database** (`backend/src/routes/webhooks.ts:92`)
    - AI call webhook uses hardcoded script instead of fetching from `CallSession.aiScriptUsed`

@@ -55,7 +55,7 @@ router.get('/token', authenticate, async (req: Request, res: Response): Promise<
  * Handle browser client connection to conference
  * This is called when device.connect() is invoked from the browser
  */
-router.post('/connect', async (req: Request, res: Response): Promise<void> => {
+router.post('/connect', authenticate, async (req: Request, res: Response): Promise<void> => {
   try {
     const { conferenceName } = req.body;
 

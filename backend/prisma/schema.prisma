@@ -55,8 +55,9 @@ model Organization {
   phoneNumbers   PhoneNumber[]
   users          User[]
   voicemails     Voicemail[]
-  contacts       Contact[]
-  conversations  Conversation[]
+  contacts            Contact[]
+  conversations       Conversation[]
+  numberSubscriptions NumberSubscription[]
 
   @@index([slug])
   @@index([status])
@@ -117,32 +118,55 @@ model Payment {
 }
 
 model PhoneNumber {
-  id               String        @id @default(uuid())
-  phoneNumber      String        @unique
+  id               String              @id @default(uuid())
+  phoneNumber      String              @unique
   friendlyName     String?
-  type             NumberType    @default(LOCAL)
-  country          String        @default("US")
-  status           NumberStatus  @default(AVAILABLE)
-  twilioSid        String?       @unique
+  type             NumberType          @default(LOCAL)
+  country          String              @default("US")
+  status           NumberStatus        @default(AVAILABLE)
+  twilioSid        String?             @unique
   organizationId   String
   assignedToUserId String?
-  voiceEnabled     Boolean       @default(true)
-  smsEnabled       Boolean       @default(true)
-  mmsEnabled       Boolean       @default(false)
-  monthlyPrice     Decimal       @default(0)
-  purchasedAt      DateTime      @default(now())
+  voiceEnabled     Boolean             @default(true)
+  smsEnabled       Boolean             @default(true)
+  mmsEnabled       Boolean             @default(false)
+  monthlyPrice     Decimal             @default(0)
+  purchasedAt      DateTime            @default(now())
   releasedAt       DateTime?
-  createdAt        DateTime      @default(now())
-  updatedAt        DateTime      @updatedAt
+  createdAt        DateTime            @default(now())
+  updatedAt        DateTime            @updatedAt
   callSessions     CallSession[]
   messages         Message[]
-  assignedToUser   User?         @relation(fields: [assignedToUserId], references: [id])
-  organization     Organization  @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+  assignedToUser   User?               @relation(fields: [assignedToUserId], references: [id])
+  organization     Organization        @relation(fields: [organizationId], references: [id], onDelete: Cascade)
   voicemails       Voicemail[]
+  numberSubscription NumberSubscription?
 
   @@index([phoneNumber])
   @@index([organizationId])
   @@index([assignedToUserId])
+}
+
+model NumberSubscription {
+  id                   String                   @id @default(uuid())
+  phoneNumberId        String                   @unique
+  organizationId       String
+  stripeSubscriptionId String?                  @unique
+  stripePriceId        String?
+  status               NumberSubscriptionStatus @default(ACTIVE)
+  monthlyAmount        Decimal                  @default(0)
+  currency             String                   @default("USD")
+  currentPeriodStart   DateTime?
+  currentPeriodEnd     DateTime?
+  cancelledAt          DateTime?
+  createdAt            DateTime                 @default(now())
+  updatedAt            DateTime                 @updatedAt
+  phoneNumber          PhoneNumber              @relation(fields: [phoneNumberId], references: [id], onDelete: Cascade)
+  organization         Organization             @relation(fields: [organizationId], references: [id], onDelete: Cascade)
+
+  @@index([organizationId])
+  @@index([status])
+  @@index([stripeSubscriptionId])
 }
 
 model CallSession {
@@ -564,4 +588,11 @@ enum AuditAction {
   SUBSCRIPTION_CANCELLED
   PAYMENT_SUCCEEDED
   PAYMENT_FAILED
+}
+
+enum NumberSubscriptionStatus {
+  ACTIVE
+  PAST_DUE
+  SUSPENDED
+  CANCELLED
 }

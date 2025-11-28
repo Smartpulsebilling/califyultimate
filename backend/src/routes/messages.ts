@@ -34,12 +34,34 @@ router.post('/send', authenticate, async (req: Request, res: Response): Promise<
         organizationId,
         smsEnabled: true,
       },
+      include: {
+        numberSubscription: true,
+      },
     });
 
     if (!fromNumber) {
       res.status(400).json({
         success: false,
         message: 'FROM number not found or SMS not enabled',
+      });
+      return;
+    }
+
+    // Check if phone number is suspended due to payment failure
+    if (fromNumber.status === 'SUSPENDED') {
+      res.status(403).json({
+        success: false,
+        message: 'Phone number suspended - payment required. Please update your payment method.',
+      });
+      return;
+    }
+
+    // Check subscription status if exists
+    if (fromNumber.numberSubscription?.status === 'SUSPENDED' ||
+        fromNumber.numberSubscription?.status === 'CANCELLED') {
+      res.status(403).json({
+        success: false,
+        message: 'Phone number subscription inactive. Please reactivate your subscription.',
       });
       return;
     }
@@ -398,7 +420,7 @@ router.delete('/:id', authenticate, async (req: Request, res: Response): Promise
  */
 router.post('/webhooks/twilio/sms', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { MessageSid, From, To, Body, MediaUrl0, NumMedia } = req.body;
+    const { MessageSid, From, To, Body, NumMedia } = req.body;
 
     console.log('📩 [TWILIO] Inbound SMS received:');
     console.log('  From:', From);

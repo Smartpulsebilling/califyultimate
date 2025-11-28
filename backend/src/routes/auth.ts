@@ -5,7 +5,7 @@
 
 import { Router, Request, Response } from 'express';
 import bcrypt from 'bcryptjs';
-import { v4 as uuidv4 } from 'uuid';
+// uuid not currently used but kept for future functionality
 import { authenticate, generateToken, generateRefreshToken, verifyRefreshToken } from '../middleware/auth';
 import { audit } from '../utils/audit';
 

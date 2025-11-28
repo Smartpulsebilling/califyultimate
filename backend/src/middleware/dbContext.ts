@@ -25,7 +25,7 @@ declare global {
 /**
  * Middleware to attach Prisma client to request object
  */
-export const dbContext = (req: Request, res: Response, next: NextFunction): void => {
+export const dbContext = (req: Request, _res: Response, next: NextFunction): void => {
   req.db = prisma;
   next();
 };

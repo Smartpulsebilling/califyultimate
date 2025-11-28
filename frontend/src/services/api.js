@@ -115,12 +115,19 @@ export const sessionsAPI = {
 // ============================================
 
 export const numbersAPI = {
+  // Existing endpoints
   getNumbers: () => api.get('/numbers'),
   searchNumbers: (params) => api.get('/numbers/search', { params }),
   purchaseNumber: (data) => api.post('/numbers/purchase', data),
   assignNumber: (id, userId) => api.post(`/numbers/${id}/assign`, { userId }),
   releaseNumber: (id) => api.delete(`/numbers/${id}`),
   getNumber: (id) => api.get(`/numbers/${id}`),
+
+  // Marketplace endpoints
+  getMarketplace: (params) => api.get('/numbers/marketplace', { params }),
+  purchaseWithSubscription: (data) => api.post('/numbers/purchase-with-subscription', data),
+  cancelSubscription: (id, data) => api.post(`/numbers/${id}/cancel-subscription`, data),
+  getMySubscriptions: () => api.get('/numbers/my-subscriptions'),
 };
 
 // ============================================

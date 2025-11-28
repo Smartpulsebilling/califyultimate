@@ -11,7 +11,7 @@ const router = Router();
 
 // Initialize Stripe
 const stripe = process.env.STRIPE_SECRET_KEY
-  ? new Stripe(process.env.STRIPE_SECRET_KEY, { apiVersion: '2024-12-18.acacia' })
+  ? new Stripe(process.env.STRIPE_SECRET_KEY, { apiVersion: '2022-11-15' as const })
   : null;
 
 if (!stripe) {
@@ -32,7 +32,7 @@ router.use(requireOrganization);
  * GET /api/billing/plans
  * Get available subscription plans
  */
-router.get('/plans', async (req: Request, res: Response): Promise<void> => {
+router.get('/plans', async (_req: Request, res: Response): Promise<void> => {
   try {
     const plans = [
       {
@@ -316,7 +316,7 @@ router.post('/payment-method', requireOrgAdmin, async (req: Request, res: Respon
           console.log(`✅ Added card payment method for customer ${org.subscription.stripeCustomerId}`);
         } else if (type === 'BANK_ACCOUNT' && bankAccountDetails) {
           // Setup ACH/Bank transfer
-          const bankAccount = await stripe.customers.createSource(
+          await stripe.customers.createSource(
             org.subscription.stripeCustomerId,
             {
               source: bankAccountDetails.token,
@@ -510,7 +510,7 @@ router.post('/webhook', async (req: Request, res: Response): Promise<void> => {
                 subscriptionId: subscription.id,
                 amount: paymentIntent.amount / 100, // Convert from cents
                 currency: paymentIntent.currency.toUpperCase(),
-                status: 'COMPLETED',
+                status: 'SUCCEEDED',
                 method: 'CARD',
                 stripePaymentIntentId: paymentIntent.id,
                 description: `Payment for ${subscription.plan} plan`,
@@ -579,18 +579,106 @@ router.post('/webhook', async (req: Request, res: Response): Promise<void> => {
           const subscription = event.data.object as Stripe.Subscription;
           console.log(`🗑️  Subscription deleted: ${subscription.id}`);
 
-          const dbSubscription = await req.db.subscription.findFirst({
+          // Check if it's a number subscription first
+          const numberSubscription = await req.db.numberSubscription.findFirst({
             where: { stripeSubscriptionId: subscription.id },
+            include: { phoneNumber: true },
           });
 
-          if (dbSubscription) {
-            await req.db.subscription.update({
-              where: { id: dbSubscription.id },
+          if (numberSubscription) {
+            // Handle phone number subscription cancellation/failure
+            await req.db.numberSubscription.update({
+              where: { id: numberSubscription.id },
               data: {
-                status: 'CANCELLED',
+                status: 'SUSPENDED',
                 cancelledAt: new Date(),
               },
             });
+
+            // Suspend the phone number
+            await req.db.phoneNumber.update({
+              where: { id: numberSubscription.phoneNumberId },
+              data: { status: 'SUSPENDED' },
+            });
+
+            console.log(`⚠️  Phone number suspended due to subscription deletion: ${numberSubscription.phoneNumber?.phoneNumber}`);
+          } else {
+            // Handle organization subscription
+            const dbSubscription = await req.db.subscription.findFirst({
+              where: { stripeSubscriptionId: subscription.id },
+            });
+
+            if (dbSubscription) {
+              await req.db.subscription.update({
+                where: { id: dbSubscription.id },
+                data: {
+                  status: 'CANCELLED',
+                  cancelledAt: new Date(),
+                },
+              });
+            }
+          }
+        }
+        break;
+
+      case 'invoice.payment_failed':
+        {
+          const invoice = event.data.object as Stripe.Invoice;
+          console.log(`❌ Invoice payment failed: ${invoice.id}`);
+
+          // Check if this is for a number subscription
+          const subId = invoice.subscription as string;
+          if (subId) {
+            const numberSub = await req.db.numberSubscription.findFirst({
+              where: { stripeSubscriptionId: subId },
+              include: { phoneNumber: true },
+            });
+
+            if (numberSub) {
+              // Mark as PAST_DUE
+              await req.db.numberSubscription.update({
+                where: { id: numberSub.id },
+                data: { status: 'PAST_DUE' },
+              });
+              console.log(`⚠️  Number subscription marked as PAST_DUE: ${numberSub.phoneNumber?.phoneNumber}`);
+            }
+          }
+        }
+        break;
+
+      case 'invoice.payment_succeeded':
+        {
+          const invoice = event.data.object as Stripe.Invoice;
+          console.log(`✅ Invoice payment succeeded: ${invoice.id}`);
+
+          // Check if this is for a number subscription renewal
+          const subId = invoice.subscription as string;
+          if (subId) {
+            const numberSub = await req.db.numberSubscription.findFirst({
+              where: { stripeSubscriptionId: subId },
+              include: { phoneNumber: true },
+            });
+
+            if (numberSub && numberSub.status === 'PAST_DUE') {
+              // Reactivate the subscription
+              await req.db.numberSubscription.update({
+                where: { id: numberSub.id },
+                data: {
+                  status: 'ACTIVE',
+                  currentPeriodStart: invoice.period_start ? new Date(invoice.period_start * 1000) : undefined,
+                  currentPeriodEnd: invoice.period_end ? new Date(invoice.period_end * 1000) : undefined,
+                },
+              });
+
+              // Reactivate the phone number
+              if (numberSub.phoneNumber?.status === 'SUSPENDED') {
+                await req.db.phoneNumber.update({
+                  where: { id: numberSub.phoneNumberId },
+                  data: { status: 'AVAILABLE' },
+                });
+              }
+              console.log(`✅ Number subscription reactivated: ${numberSub.phoneNumber?.phoneNumber}`);
+            }
           }
         }
         break;

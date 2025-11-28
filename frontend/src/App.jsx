@@ -13,6 +13,7 @@ import OrgDashboard from './pages/OrgDashboard';
 import DialerPage from './pages/DialerPage';
 import MessagingPage from './pages/MessagingPage';
 import CampaignPage from './pages/CampaignPage';
+import NumberMarketplace from './pages/NumberMarketplace';
 import { Toaster } from 'react-hot-toast';
 
 function App() {
@@ -61,6 +62,16 @@ function App() {
             element={
               <ProtectedRoute>
                 <CampaignPage />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Phone Number Marketplace */}
+          <Route
+            path="/numbers"
+            element={
+              <ProtectedRoute>
+                <NumberMarketplace />
               </ProtectedRoute>
             }
           />

@@ -237,7 +237,7 @@ class TwilioService {
     try {
       const numbers = await client.availablePhoneNumbers(countryCode)
         .local.list({
-          areaCode: areaCode,
+          areaCode: areaCode ? parseInt(areaCode, 10) : undefined,
           limit: 20,
         });
 
@@ -342,19 +342,15 @@ class TwilioService {
       throw new Error('Twilio client not initialized');
     }
 
-    try {
-      const conference = await client.conferences.create({
-        friendlyName: conferenceName,
-        statusCallback: options.statusCallback,
-        statusCallbackEvent: options.statusCallbackEvent || ['start', 'end'],
-      });
-
-      console.log(`🎙️  Conference created: ${conference.friendlyName} (${conference.sid})`);
-      return conference;
-    } catch (error: any) {
-      console.error('❌ Failed to create conference:', error.message);
-      throw new Error(`Failed to create conference: ${error.message}`);
-    }
+    // Note: Twilio conferences are created dynamically when first participant joins via TwiML
+    // This method returns a placeholder - actual conference is created via TwiML <Dial><Conference>
+    console.log(`🎙️  Conference room prepared: ${conferenceName}`);
+    return {
+      sid: `CF_${Date.now()}`,
+      friendlyName: conferenceName,
+      statusCallback: options.statusCallback,
+      statusCallbackEvent: options.statusCallbackEvent || ['start', 'end'],
+    };
   }
 
   /**
@@ -372,7 +368,7 @@ class TwilioService {
       const participant = await client.conferences(conferenceName)
         .participants
         .create({
-          from: options.from || twilioPhoneNumber,
+          from: options.from || twilioPhoneNumber!,
           to: phoneNumber,
           statusCallback: options.statusCallback,
           statusCallbackEvent: ['initiated', 'ringing', 'answered', 'completed'],

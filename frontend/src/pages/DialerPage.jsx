@@ -1,101 +1,91 @@
 /**
- * CalifyUltimate - Dialer Page
- * Manual and AI calling interface
+ * CalifyUltimate - Google Voice Style Dialer
+ * 3-Panel Layout: Recent Calls | Call Window | Dialpad
  */
 
 import { useState, useEffect, useRef } from 'react';
-import { Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX, ArrowLeft, Clipboard, X, Trash2, List, CreditCard, Bot, Sparkles, PhoneMissed, PhoneIncoming, PhoneOutgoing } from 'lucide-react';
+import {
+  Phone, PhoneOff, Mic, MicOff, Volume2, VolumeX,
+  Search, User, Clock, PhoneMissed, PhoneIncoming,
+  PhoneOutgoing, MoreVertical, Star, Voicemail,
+  MessageSquare, Video, Info, Trash2, Archive,
+  ChevronLeft, Settings, Plus, X, UserPlus, Edit2
+} from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Device } from '@twilio/voice-sdk';
-import { sessionsAPI, numbersAPI, voiceAPI } from '../services/api';
+import { sessionsAPI, numbersAPI, voiceAPI, contactsAPI } from '../services/api';
 import toast from 'react-hot-toast';
 
 export default function DialerPage() {
   const navigate = useNavigate();
+
+  // Call state
   const [phoneNumber, setPhoneNumber] = useState('');
   const [calling, setCalling] = useState(false);
   const [currentCall, setCurrentCall] = useState(null);
   const [muted, setMuted] = useState(false);
   const [speaker, setSpeaker] = useState(true);
-  const [callMode, setCallMode] = useState('manual'); // 'manual' or 'ai'
-  const [aiScript, setAiScript] = useState('');
+
+  // Data state
   const [recentCalls, setRecentCalls] = useState([]);
+  const [selectedCall, setSelectedCall] = useState(null);
   const [phoneNumbers, setPhoneNumbers] = useState([]);
   const [selectedFromNumber, setSelectedFromNumber] = useState(null);
+  const [contacts, setContacts] = useState([]);
   const [loading, setLoading] = useState(true);
-  const [error, setError] = useState(null);
+  const [searchQuery, setSearchQuery] = useState('');
+
+  // UI state
+  const [activeTab, setActiveTab] = useState('calls'); // 'calls', 'contacts', 'voicemail'
+  const [showDialpad, setShowDialpad] = useState(true);
+  const [showSaveContactModal, setShowSaveContactModal] = useState(false);
+  const [saveContactData, setSaveContactData] = useState({ phoneNumber: '', name: '', email: '', notes: '' });
 
   // Twilio Device state
   const [device, setDevice] = useState(null);
   const [deviceReady, setDeviceReady] = useState(false);
   const [activeConnection, setActiveConnection] = useState(null);
 
-  // Use refs to prevent double initialization in React StrictMode
   const deviceInitialized = useRef(false);
   const deviceRef = useRef(null);
 
-  // Initialize Twilio Device on component mount
+  // Initialize Twilio Device
   useEffect(() => {
-    // Prevent double initialization in React StrictMode
-    if (deviceInitialized.current) {
-      console.log('🔄 Twilio Device already initialized, skipping...');
-      return;
-    }
+    if (deviceInitialized.current) return;
 
     const initTwilioDevice = async () => {
       try {
-        console.log('🎙️ Initializing Twilio Device...');
         const response = await voiceAPI.getToken();
-
         if (response.data.success) {
           const { token: twilioToken, identity } = response.data.data;
-          console.log('✅ Received Twilio access token for identity:', identity);
 
           const twilioDevice = new Device(twilioToken, {
-            logLevel: 'debug',
+            logLevel: 'warn',
             codecPreferences: ['opus', 'pcmu'],
           });
 
           twilioDevice.on('registered', () => {
-            console.log('✅ Twilio Device registered and ready');
             setDeviceReady(true);
-            toast.success('Audio device ready');
           });
 
           twilioDevice.on('error', (error) => {
-            console.error('❌ Twilio Device error:', error);
-            toast.error(`Audio device error: ${error.message}`);
+            console.error('Twilio Device error:', error);
           });
 
-          twilioDevice.on('incoming', (connection) => {
-            console.log('📞 Incoming call:', connection.parameters);
-          });
-
-          console.log('🔌 Registering Twilio Device...');
           await twilioDevice.register();
-
-          // Store device in both state and ref
           setDevice(twilioDevice);
           deviceRef.current = twilioDevice;
           deviceInitialized.current = true;
-
-          console.log('✅ Twilio Device initialized successfully');
-        } else {
-          console.error('❌ Failed to get Twilio access token');
-          toast.error('Failed to setup audio device');
         }
       } catch (error) {
-        console.error('❌ Failed to initialize Twilio Device:', error);
-        toast.error('Could not initialize audio device');
+        console.error('Failed to initialize Twilio Device:', error);
       }
     };
 
     initTwilioDevice();
 
-    // Cleanup function - only destroy if device exists and was initialized
     return () => {
       if (deviceRef.current && deviceInitialized.current) {
-        console.log('🧹 Cleaning up Twilio Device...');
         deviceRef.current.destroy();
         deviceRef.current = null;
         deviceInitialized.current = false;
@@ -103,17 +93,12 @@ export default function DialerPage() {
     };
   }, []);
 
+  // Load data
   useEffect(() => {
     const init = async () => {
-      try {
-        setLoading(true);
-        await Promise.all([loadPhoneNumbers(), loadRecentCalls()]);
-      } catch (err) {
-        console.error('Failed to initialize dialer:', err);
-        setError('Failed to load dialer data');
-      } finally {
-        setLoading(false);
-      }
+      setLoading(true);
+      await Promise.all([loadPhoneNumbers(), loadRecentCalls(), loadContacts()]);
+      setLoading(false);
     };
     init();
   }, []);
@@ -122,35 +107,81 @@ export default function DialerPage() {
     try {
       const response = await numbersAPI.getNumbers();
       if (response.data.success) {
-        const phoneNumbers = response.data.data?.phoneNumbers || [];
-        setPhoneNumbers(phoneNumbers);
-        if (phoneNumbers.length > 0) {
-          setSelectedFromNumber(phoneNumbers[0].id);
-        }
-      } else {
-        setPhoneNumbers([]);
+        const nums = response.data.data?.phoneNumbers || [];
+        setPhoneNumbers(nums);
+        if (nums.length > 0) setSelectedFromNumber(nums[0].id);
       }
     } catch (error) {
       console.error('Failed to load phone numbers:', error);
-      setPhoneNumbers([]);
     }
   };
 
   const loadRecentCalls = async () => {
     try {
-      const response = await sessionsAPI.getSessions({ limit: 5 });
+      const response = await sessionsAPI.getSessions({ limit: 50 });
       if (response.data.success) {
-        const sessions = response.data.data?.sessions || [];
-        setRecentCalls(sessions);
-      } else {
-        setRecentCalls([]);
+        setRecentCalls(response.data.data?.sessions || []);
       }
     } catch (error) {
       console.error('Failed to load recent calls:', error);
-      setRecentCalls([]);
     }
   };
 
+  const loadContacts = async () => {
+    try {
+      const response = await contactsAPI.getAll();
+      if (response.data.success) {
+        setContacts(response.data.data?.contacts || response.data.data || []);
+      }
+    } catch (error) {
+      console.error('Failed to load contacts:', error);
+    }
+  };
+
+  // Save contact
+  const openSaveContactModal = (phoneNum) => {
+    setSaveContactData({
+      phoneNumber: phoneNum || '',
+      name: '',
+      email: '',
+      notes: ''
+    });
+    setShowSaveContactModal(true);
+  };
+
+  const saveContact = async () => {
+    if (!saveContactData.phoneNumber) {
+      toast.error('Phone number is required');
+      return;
+    }
+
+    try {
+      const response = await contactsAPI.create({
+        phoneNumber: saveContactData.phoneNumber.replace(/\D/g, ''),
+        name: saveContactData.name || null,
+        email: saveContactData.email || null,
+        notes: saveContactData.notes || null
+      });
+
+      if (response.data.success) {
+        toast.success('Contact saved successfully!');
+        setShowSaveContactModal(false);
+        setSaveContactData({ phoneNumber: '', name: '', email: '', notes: '' });
+        loadContacts(); // Refresh contacts list
+      } else {
+        toast.error(response.data.message || 'Failed to save contact');
+      }
+    } catch (error) {
+      console.error('Save contact error:', error);
+      if (error.response?.status === 409) {
+        toast.error('Contact with this number already exists');
+      } else {
+        toast.error(error.response?.data?.message || 'Failed to save contact');
+      }
+    }
+  };
+
+  // Phone number formatting
   const formatPhoneNumber = (value) => {
     const phone = value.replace(/\D/g, '');
     if (phone.length <= 3) return phone;
@@ -159,206 +190,99 @@ export default function DialerPage() {
   };
 
   const handleNumberInput = (digit) => {
-    if (phoneNumber.replace(/\D/g, '').length < 10) {
-      setPhoneNumber(formatPhoneNumber(phoneNumber + digit));
+    if (phoneNumber.replace(/\D/g, '').length < 15) {
+      setPhoneNumber(prev => prev + digit);
     }
   };
 
   const handleBackspace = () => {
-    const numbers = phoneNumber.replace(/\D/g, '');
-    setPhoneNumber(formatPhoneNumber(numbers.slice(0, -1)));
+    setPhoneNumber(prev => prev.slice(0, -1));
   };
 
-  const handleClearNumber = () => {
-    setPhoneNumber('');
-  };
+  // Make call
+  const makeCall = async (numberToCall = null) => {
+    const targetNumber = numberToCall || phoneNumber;
+    const cleanNumber = targetNumber.replace(/\D/g, '');
 
-  const handlePaste = async () => {
-    try {
-      const text = await navigator.clipboard.readText();
-      const cleaned = text.replace(/\D/g, '');
-
-      if (cleaned.length >= 10) {
-        setPhoneNumber(formatPhoneNumber(cleaned.slice(0, 10)));
-        toast.success('Phone number pasted!');
-      } else {
-        toast.error('Invalid phone number in clipboard');
-      }
-    } catch (error) {
-      console.error('Clipboard error:', error);
-      toast.error('Could not access clipboard. Please check browser permissions.');
-    }
-  };
-
-  const makeCall = async () => {
-    const cleanNumber = phoneNumber.replace(/\D/g, '');
-
-    // Debug: Log initial state
-    console.log('🔵 [CALL DEBUG] Starting call process...');
-    console.log('🔵 [CALL DEBUG] Phone number:', phoneNumber);
-    console.log('🔵 [CALL DEBUG] Clean number:', cleanNumber);
-    console.log('🔵 [CALL DEBUG] Call mode:', callMode);
-    console.log('🔵 [CALL DEBUG] Selected from number ID:', selectedFromNumber);
-
-    if (cleanNumber.length !== 10) {
-      console.error('❌ [CALL DEBUG] Invalid phone number length:', cleanNumber.length);
-      toast.error('Please enter a valid 10-digit phone number');
+    if (cleanNumber.length < 10) {
+      toast.error('Please enter a valid phone number');
       return;
     }
 
     setCalling(true);
 
     try {
-      let response;
-      const requestPayload = callMode === 'manual'
-        ? {
-            toNumber: `+1${cleanNumber}`,
-            fromNumberId: selectedFromNumber || null,
-            notes: 'Manual call from dialer'
-          }
-        : {
-            toNumber: `+1${cleanNumber}`,
-            fromNumberId: selectedFromNumber || null,
-            aiScript: aiScript,
-            skipVoicemail: true
-          };
-
-      console.log('🔵 [CALL DEBUG] Request payload:', JSON.stringify(requestPayload, null, 2));
-
-      if (callMode === 'manual') {
-        console.log('🔵 [CALL DEBUG] Making manual call API request...');
-        response = await sessionsAPI.startManualCall(requestPayload);
-      } else {
-        if (!aiScript.trim()) {
-          console.error('❌ [CALL DEBUG] AI script is empty');
-          toast.error('Please enter an AI script');
-          setCalling(false);
-          return;
-        }
-        console.log('🔵 [CALL DEBUG] Making AI call API request...');
-        response = await sessionsAPI.startAICall(requestPayload);
-      }
-
-      console.log('✅ [CALL DEBUG] API Response received:', JSON.stringify(response.data, null, 2));
+      const response = await sessionsAPI.startManualCall({
+        toNumber: cleanNumber.startsWith('1') ? `+${cleanNumber}` : `+1${cleanNumber}`,
+        fromNumberId: selectedFromNumber || null,
+        notes: 'Call from Google Voice-style dialer'
+      });
 
       if (response.data.success) {
         const callSession = response.data.data.session;
-        console.log('✅ [CALL DEBUG] Call session created:', callSession);
 
-        // Connect browser to conference using Twilio Device
-        const conferenceName = `call_${callSession.twilioCallSid}`;
-        console.log('🎙️ [CALL DEBUG] Joining conference:', conferenceName);
-
+        // Connect browser to conference
         if (device && deviceReady) {
           try {
             const connection = await device.connect({
-              params: { conferenceName }
+              params: { conferenceName: `call_${callSession.twilioCallSid}` }
             });
-
-            console.log('✅ [CALL DEBUG] Browser connected to conference');
             setActiveConnection(connection);
 
-            connection.on('accept', () => {
-              console.log('✅ Connection accepted');
-            });
-
             connection.on('disconnect', () => {
-              console.log('📞 Connection disconnected');
               setActiveConnection(null);
               setCalling(false);
             });
-
-            connection.on('error', (error) => {
-              console.error('❌ Connection error:', error);
-              toast.error('Call connection error');
-            });
-          } catch (deviceError) {
-            console.error('❌ [CALL DEBUG] Failed to connect device:', deviceError);
-            toast.error('Failed to connect audio');
+          } catch (err) {
+            console.error('Failed to connect device:', err);
           }
-        } else {
-          console.warn('⚠️  Device not ready, audio will not work');
         }
 
         setCurrentCall({
           ...callSession,
           duration: 0,
-          status: 'RINGING'
+          status: 'RINGING',
+          displayNumber: targetNumber
         });
 
-        const message = response.data.data.message || `${callMode === 'ai' ? 'AI' : 'Manual'} call initiated!`;
-        toast.success(message);
-        console.log('✅ [CALL DEBUG] Call initiated successfully');
-
-        // Track call duration and poll for real status
-        let callDuration = 0;
+        // Duration tracker
+        let duration = 0;
         const durationInterval = setInterval(() => {
-          callDuration++;
-          setCurrentCall(prev => {
-            if (!prev) {
-              clearInterval(durationInterval);
-              return null;
-            }
-            // Only update duration, keep real status from backend
-            return { ...prev, duration: callDuration };
-          });
+          duration++;
+          setCurrentCall(prev => prev ? { ...prev, duration } : null);
         }, 1000);
 
-        // Poll for real call status every 3 seconds
-        const statusPollInterval = setInterval(async () => {
+        // Status polling
+        const statusInterval = setInterval(async () => {
           try {
-            const statusResponse = await sessionsAPI.getSession(callSession.id);
-            if (statusResponse.data.success) {
-              const updatedSession = statusResponse.data.data.session;
-              setCurrentCall(prev => {
-                if (!prev) {
-                  clearInterval(statusPollInterval);
-                  clearInterval(durationInterval);
-                  return null;
-                }
-                return {
-                  ...prev,
-                  status: updatedSession.status,
-                  disposition: updatedSession.disposition
-                };
-              });
+            const statusRes = await sessionsAPI.getSession(callSession.id);
+            if (statusRes.data.success) {
+              const updated = statusRes.data.data.session;
+              setCurrentCall(prev => prev ? { ...prev, status: updated.status } : null);
 
-              // Stop polling if call ended
-              if (['COMPLETED', 'FAILED', 'NO_ANSWER', 'BUSY'].includes(updatedSession.status)) {
-                clearInterval(statusPollInterval);
+              if (['COMPLETED', 'FAILED', 'NO_ANSWER', 'BUSY'].includes(updated.status)) {
+                clearInterval(statusInterval);
                 clearInterval(durationInterval);
                 setCalling(false);
-
-                // Disconnect Twilio Device connection
-                if (activeConnection) {
-                  activeConnection.disconnect();
-                  setActiveConnection(null);
-                }
+                if (activeConnection) activeConnection.disconnect();
               }
             }
-          } catch (error) {
-            console.error('❌ [STATUS POLL] Failed to get call status:', error);
+          } catch (err) {
+            console.error('Status poll error:', err);
           }
         }, 3000);
 
-        // Store interval IDs for cleanup
         setCurrentCall(prev => ({
           ...prev,
           durationIntervalId: durationInterval,
-          statusPollIntervalId: statusPollInterval
+          statusIntervalId: statusInterval
         }));
-      } else {
-        console.error('❌ [CALL DEBUG] API returned success=false');
-        toast.error('Failed to initiate call');
-        setCalling(false);
+
+        toast.success('Call initiated');
       }
     } catch (error) {
-      console.error('❌ [CALL DEBUG] Call error:', error);
-      console.error('❌ [CALL DEBUG] Error response:', error.response?.data);
-      console.error('❌ [CALL DEBUG] Error message:', error.message);
-
-      const errorMessage = error.response?.data?.error || error.message || 'Failed to make call';
-      toast.error(errorMessage);
+      console.error('Call error:', error);
+      toast.error(error.response?.data?.error || 'Failed to make call');
       setCalling(false);
     }
   };
@@ -366,401 +290,594 @@ export default function DialerPage() {
   const endCall = async () => {
     if (!currentCall) return;
 
-    // Disconnect Twilio Device connection first
     if (activeConnection) {
-      console.log('📞 Disconnecting Twilio Device connection...');
       activeConnection.disconnect();
       setActiveConnection(null);
     }
 
-    // Clear both intervals
-    if (currentCall.durationIntervalId) {
-      clearInterval(currentCall.durationIntervalId);
-    }
-    if (currentCall.statusPollIntervalId) {
-      clearInterval(currentCall.statusPollIntervalId);
-    }
-    // Legacy support for old intervalId
-    if (currentCall.intervalId) {
-      clearInterval(currentCall.intervalId);
-    }
+    if (currentCall.durationIntervalId) clearInterval(currentCall.durationIntervalId);
+    if (currentCall.statusIntervalId) clearInterval(currentCall.statusIntervalId);
 
     try {
       await sessionsAPI.endSession(currentCall.id, {
         endedBy: 'USER',
-        notes: 'Call ended by user',
         duration: currentCall.duration || 0
       });
-
       toast.success('Call ended');
-      setCurrentCall(null);
-      setCalling(false);
-      setPhoneNumber('');
-      loadRecentCalls();
     } catch (error) {
       console.error('End call error:', error);
-      toast.error('Failed to end call');
-      // Still clear the UI even if API fails
-      setCurrentCall(null);
-      setCalling(false);
     }
+
+    setCurrentCall(null);
+    setCalling(false);
+    setPhoneNumber('');
+    loadRecentCalls();
   };
 
   const formatDuration = (seconds) => {
     const mins = Math.floor(seconds / 60);
     const secs = seconds % 60;
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
+    return `${mins}:${secs.toString().padStart(2, '0')}`;
   };
 
-  // Show loading state
+  const formatTime = (date) => {
+    const d = new Date(date);
+    const now = new Date();
+    const diff = now - d;
+
+    if (diff < 86400000) { // Today
+      return d.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+    } else if (diff < 172800000) { // Yesterday
+      return 'Yesterday';
+    } else {
+      return d.toLocaleDateString([], { month: 'short', day: 'numeric' });
+    }
+  };
+
+  const getContactName = (phoneNum) => {
+    const contact = contacts.find(c => c.phoneNumber === phoneNum || c.phoneNumber === phoneNum.replace('+1', ''));
+    return contact?.name || null;
+  };
+
+  const getCallIcon = (call) => {
+    if (call.status === 'COMPLETED') {
+      return call.direction === 'INBOUND'
+        ? <PhoneIncoming className="w-4 h-4 text-green-400" />
+        : <PhoneOutgoing className="w-4 h-4 text-green-400" />;
+    }
+    return <PhoneMissed className="w-4 h-4 text-red-400" />;
+  };
+
+  // Filter calls based on search
+  const filteredCalls = recentCalls.filter(call => {
+    if (!searchQuery) return true;
+    const query = searchQuery.toLowerCase();
+    const name = getContactName(call.toNumber);
+    return call.toNumber.includes(query) || (name && name.toLowerCase().includes(query));
+  });
+
   if (loading) {
     return (
-      <div className="min-h-screen bg-dark-primary flex items-center justify-center">
-        <div className="text-center">
-          <div className="w-16 h-16 mx-auto mb-4 border-4 border-primary-500 border-t-transparent rounded-full animate-spin"></div>
-          <p className="text-gray-400">Loading dialer...</p>
-        </div>
-      </div>
-    );
-  }
-
-  // Show error state
-  if (error) {
-    return (
-      <div className="min-h-screen bg-dark-primary flex items-center justify-center">
-        <div className="text-center max-w-md">
-          <div className="w-16 h-16 mx-auto mb-4 rounded-full bg-red-500/20 flex items-center justify-center">
-            <Phone className="w-8 h-8 text-red-500" />
-          </div>
-          <h2 className="text-2xl font-bold text-white mb-2">Unable to Load Dialer</h2>
-          <p className="text-gray-400 mb-6">{error}</p>
-          <button
-            onClick={() => window.location.reload()}
-            className="px-6 py-3 bg-gradient-primary rounded-lg text-white font-medium shadow-glow hover:shadow-neon-blue transition-all"
-          >
-            Try Again
-          </button>
-        </div>
+      <div className="h-screen bg-[#0a0a0a] flex items-center justify-center">
+        <div className="w-8 h-8 border-2 border-blue-500 border-t-transparent rounded-full animate-spin" />
       </div>
     );
   }
 
   return (
-    <div className="min-h-screen bg-dark-primary">
-      {/* Header */}
-      <div className="bg-dark-secondary border-b border-gray-700 px-6 py-4">
-        <div className="max-w-7xl mx-auto flex items-center justify-between">
-          <div className="flex items-center gap-4">
+    <div className="h-screen bg-[#0a0a0a] flex overflow-hidden">
+
+      {/* Left Panel - Call History */}
+      <div className="w-80 bg-[#121212] border-r border-gray-800 flex flex-col">
+        {/* Header */}
+        <div className="p-4 border-b border-gray-800">
+          <div className="flex items-center justify-between mb-4">
+            <h1 className="text-xl font-semibold text-white">Phone</h1>
             <button
               onClick={() => navigate('/dashboard')}
-              className="p-2 hover:bg-dark-elevated rounded-lg transition-colors"
+              className="p-2 hover:bg-gray-800 rounded-full transition-colors"
             >
-              <ArrowLeft className="w-5 h-5 text-gray-400" />
+              <Settings className="w-5 h-5 text-gray-400" />
             </button>
-            <div>
-              <h1 className="text-2xl font-display font-bold bg-gradient-primary bg-clip-text text-transparent">
-                Dialer
-              </h1>
-              <p className="text-sm text-gray-400">Make manual or AI-powered calls</p>
-            </div>
           </div>
 
-          {/* Call Mode Toggle */}
-          <div className="flex gap-2 bg-dark-elevated p-1 rounded-lg">
-            <button
-              onClick={() => setCallMode('manual')}
-              className={`px-6 py-2.5 rounded-md transition-all flex items-center gap-2 ${
-                callMode === 'manual'
-                  ? 'bg-gradient-primary text-white shadow-glow border border-primary-400'
-                  : 'text-gray-400 hover:text-white'
-              }`}
-            >
-              <Phone className="w-4 h-4" />
-              Manual
-            </button>
-            <button
-              onClick={() => setCallMode('ai')}
-              className={`px-6 py-2.5 rounded-md transition-all flex items-center gap-2 ${
-                callMode === 'ai'
-                  ? 'bg-gradient-primary text-white shadow-glow border border-primary-400'
-                  : 'text-gray-400 hover:text-white'
-              }`}
-            >
-              <Sparkles className="w-4 h-4" />
-              AI Dialer
-            </button>
+          {/* Search */}
+          <div className="relative">
+            <Search className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-500" />
+            <input
+              type="text"
+              placeholder="Search calls and contacts"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              className="w-full bg-[#1e1e1e] text-white pl-10 pr-4 py-2.5 rounded-full text-sm outline-none focus:ring-2 focus:ring-blue-500/50"
+            />
           </div>
         </div>
-      </div>
 
-      <div className="max-w-7xl mx-auto p-4 sm:p-6">
-        <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
+        {/* Tabs */}
+        <div className="flex border-b border-gray-800">
+          {[
+            { id: 'calls', label: 'Calls', icon: Phone },
+            { id: 'contacts', label: 'Contacts', icon: User },
+            { id: 'voicemail', label: 'Voicemail', icon: Voicemail }
+          ].map(tab => (
+            <button
+              key={tab.id}
+              onClick={() => setActiveTab(tab.id)}
+              className={`flex-1 py-3 text-sm font-medium transition-colors ${
+                activeTab === tab.id
+                  ? 'text-blue-400 border-b-2 border-blue-400'
+                  : 'text-gray-400 hover:text-white'
+              }`}
+            >
+              {tab.label}
+            </button>
+          ))}
+        </div>
 
-          {/* Main Dialer */}
-          <div className="md:col-span-1 lg:col-span-2">
-            <div className="glass-card p-6 sm:p-8">
+        {/* Call List */}
+        <div className="flex-1 overflow-y-auto">
+          {activeTab === 'calls' && (
+            <>
+              {filteredCalls.length > 0 ? (
+                filteredCalls.map(call => {
+                  const contactName = getContactName(call.toNumber);
+                  const isSelected = selectedCall?.id === call.id;
 
-              {/* Active Call UI */}
-              {currentCall ? (
-                <div className="text-center">
-                  <div className="mb-8">
-                    <div className="w-32 h-32 mx-auto mb-6 rounded-full bg-gradient-primary flex items-center justify-center animate-pulse-slow">
-                      <Phone className="w-16 h-16 text-white" />
-                    </div>
-                    <p className="text-3xl font-semibold text-white mb-2">{phoneNumber}</p>
-                    <p className="text-gray-400 text-lg mb-1">
-                      {currentCall.status === 'RINGING' ? 'Ringing...' : 'Connected'}
-                    </p>
-                    <p className="text-primary-500 font-mono text-2xl">
-                      {formatDuration(currentCall.duration || 0)}
-                    </p>
-                    {callMode === 'ai' && (
-                      <div className="mt-4 px-4 py-2 bg-purple-500/20 border border-purple-500 rounded-lg inline-block">
-                        <p className="text-purple-400 text-sm">AI Assistant Active</p>
-                      </div>
-                    )}
-                  </div>
-
-                  {/* Call Controls */}
-                  <div className="flex gap-4 justify-center mb-6">
-                    <button
-                      onClick={() => {
-                        if (activeConnection) {
-                          activeConnection.mute(!muted);
-                          toast.success(muted ? 'Microphone on' : 'Microphone muted');
-                        }
-                        setMuted(!muted);
-                      }}
-                      className={`p-5 rounded-full transition-all ${
-                        muted ? 'bg-red-500 shadow-glow' : 'bg-gray-600 hover:bg-gray-500'
-                      }`}
-                      title={muted ? 'Unmute' : 'Mute'}
-                    >
-                      {muted ? <MicOff className="w-6 h-6" /> : <Mic className="w-6 h-6" />}
-                    </button>
-
-                    <button
-                      onClick={() => {
-                        setSpeaker(!speaker);
-                        if (!speaker) {
-                          toast.success('Speaker on');
-                        } else {
-                          toast.success('Speaker off');
-                        }
-                      }}
-                      className={`p-5 rounded-full transition-all ${
-                        speaker ? 'bg-primary-500 shadow-glow' : 'bg-gray-600 hover:bg-gray-500'
-                      }`}
-                      title={speaker ? 'Speaker On' : 'Speaker Off'}
-                    >
-                      {speaker ? <Volume2 className="w-6 h-6" /> : <VolumeX className="w-6 h-6" />}
-                    </button>
-                  </div>
-
-                  <button
-                    onClick={endCall}
-                    className="px-8 py-4 rounded-xl bg-red-500 text-white font-medium hover:bg-red-600 transition-all flex items-center justify-center gap-2 mx-auto shadow-glow-purple"
-                  >
-                    <PhoneOff className="w-5 h-5" />
-                    End Call
-                  </button>
-                </div>
-              ) : (
-                <>
-                  {/* Phone Number Display */}
-                  <div className="mb-8">
-                    <input
-                      type="text"
-                      value={phoneNumber}
-                      readOnly
-                      placeholder="Enter phone number"
-                      className="w-full text-2xl sm:text-3xl lg:text-4xl text-center bg-dark-elevated text-white outline-none font-mono p-4 rounded-lg border-2 border-gray-500 focus:border-primary-500 transition-colors shadow-sm"
-                    />
-                  </div>
-
-                  {/* Paste Button */}
-                  <div className="mb-8">
-                    <button
-                      onClick={handlePaste}
-                      disabled={calling}
-                      className="w-full py-3 bg-dark-card hover:bg-primary-500/20 border border-gray-600 hover:border-primary-500 text-white rounded-lg transition-all flex items-center justify-center gap-2 disabled:opacity-50 disabled:cursor-not-allowed"
-                      title="Paste phone number from clipboard"
-                    >
-                      <Clipboard className="w-5 h-5" />
-                      <span className="font-medium">Paste Number</span>
-                    </button>
-                  </div>
-
-                  {/* AI Script Input */}
-                  {callMode === 'ai' && (
-                    <div className="mb-6">
-                      <label className="block text-sm font-medium text-gray-300 mb-2">
-                        AI Script
-                      </label>
-                      <textarea
-                        value={aiScript}
-                        onChange={(e) => setAiScript(e.target.value)}
-                        placeholder="Enter what the AI should say... e.g., 'Hi, this is calling from XYZ Company. I wanted to discuss...'"
-                        className="w-full bg-dark-elevated border border-gray-600 rounded-lg text-white p-4 outline-none focus:border-primary-500 resize-none"
-                        rows="4"
-                      />
-                    </div>
-                  )}
-
-                  {/* Dialpad */}
-                  <div className="grid grid-cols-3 gap-4 mb-8">
-                    {['1', '2', '3', '4', '5', '6', '7', '8', '9', '*', '0', '#'].map((digit) => (
-                      <button
-                        key={digit}
-                        onClick={() => handleNumberInput(digit)}
-                        disabled={calling}
-                        className="h-20 sm:h-18 md:h-20 rounded-xl bg-dark-card hover:bg-primary-500/20 active:bg-primary-500/30 border border-gray-600 hover:border-primary-500 text-white text-2xl font-semibold transition-all hover:scale-105 disabled:opacity-50 disabled:cursor-not-allowed shadow-sm"
-                      >
-                        {digit}
-                      </button>
-                    ))}
-                  </div>
-
-                  {/* Action Buttons */}
-                  <div className="space-y-3">
-                    {/* Delete and Clear Row */}
-                    <div className="flex gap-3">
-                      <button
-                        onClick={handleBackspace}
-                        disabled={calling || !phoneNumber}
-                        className="flex-1 py-4 rounded-xl bg-gray-600 text-white font-medium hover:bg-gray-500 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                      >
-                        <X className="w-5 h-5" />
-                        Delete
-                      </button>
-
-                      <button
-                        onClick={handleClearNumber}
-                        disabled={calling || !phoneNumber}
-                        className="flex-1 py-4 rounded-xl bg-red-600 text-white font-medium hover:bg-red-500 transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-2"
-                      >
-                        <Trash2 className="w-5 h-5" />
-                        Clear
-                      </button>
-                    </div>
-
-                    {/* Call Button - Full Width */}
-                    <button
-                      onClick={makeCall}
-                      disabled={calling || phoneNumber.replace(/\D/g, '').length !== 10 || !deviceReady}
-                      className="w-full px-8 py-6 rounded-xl bg-gradient-primary text-white text-lg font-semibold shadow-glow hover:shadow-neon-blue transition-all disabled:opacity-50 disabled:cursor-not-allowed flex items-center justify-center gap-3"
-                    >
-                      <Phone className="w-6 h-6" />
-                      {!deviceReady ? 'Setting up audio...' : callMode === 'ai' ? 'Start AI Call' : 'Call'}
-                    </button>
-                  </div>
-
-                  {/* Audio Status Indicator */}
-                  {deviceReady && (
-                    <div className="mt-4 text-center">
-                      <div className="inline-flex items-center gap-2 px-3 py-1 bg-green-500/20 border border-green-500 rounded-full">
-                        <div className="w-2 h-2 bg-green-400 rounded-full animate-pulse"></div>
-                        <p className="text-green-400 text-xs font-medium">Audio Ready</p>
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-            </div>
-          </div>
-
-          {/* Sidebar */}
-          <div className="space-y-6">
-            {/* From Number Selection */}
-            {phoneNumbers.length > 0 && (
-              <div className="glass-card p-4">
-                <h3 className="text-sm font-semibold text-gray-300 mb-3">Calling From</h3>
-                <select
-                  value={selectedFromNumber || ''}
-                  onChange={(e) => setSelectedFromNumber(e.target.value)}
-                  className="w-full bg-dark-elevated border border-gray-600 rounded-lg text-white p-3 outline-none focus:border-primary-500"
-                >
-                  {phoneNumbers.map((num) => (
-                    <option key={num.id} value={num.id}>
-                      {num.phoneNumber}
-                    </option>
-                  ))}
-                </select>
-              </div>
-            )}
-
-            {/* Recent Calls */}
-            <div className="glass-card p-4">
-              <h3 className="text-lg font-semibold text-white mb-4">Recent Calls</h3>
-              {recentCalls.length > 0 ? (
-                <div className="space-y-3">
-                  {recentCalls.map((call) => (
+                  return (
                     <div
                       key={call.id}
-                      className="flex items-center gap-3 p-3 bg-dark-elevated rounded-lg hover:bg-dark-card transition-colors"
+                      onClick={() => setSelectedCall(call)}
+                      className={`flex items-center gap-3 px-4 py-3 cursor-pointer transition-colors ${
+                        isSelected ? 'bg-blue-500/10' : 'hover:bg-[#1e1e1e]'
+                      }`}
                     >
-                      {/* Status Icon */}
-                      <div className="flex-shrink-0">
-                        {call.status === 'COMPLETED' ? (
-                          <PhoneIncoming className="w-5 h-5 text-green-400" />
-                        ) : call.status === 'FAILED' || call.status === 'NO_ANSWER' ? (
-                          <PhoneMissed className="w-5 h-5 text-red-400" />
+                      {/* Avatar */}
+                      <div className="w-10 h-10 rounded-full bg-gray-700 flex items-center justify-center flex-shrink-0">
+                        {contactName ? (
+                          <span className="text-white font-medium">
+                            {contactName.charAt(0).toUpperCase()}
+                          </span>
                         ) : (
-                          <PhoneOutgoing className="w-5 h-5 text-yellow-400" />
+                          <User className="w-5 h-5 text-gray-400" />
                         )}
                       </div>
 
-                      {/* Call Info */}
+                      {/* Info */}
                       <div className="flex-1 min-w-0">
-                        <p className="text-white font-medium truncate">{call.toNumber}</p>
-                        <p className="text-xs text-gray-400">
-                          {call.type} • {new Date(call.createdAt).toLocaleDateString()}
-                          {call.duration && ` • ${call.duration}s`}
+                        <div className="flex items-center gap-2">
+                          {getCallIcon(call)}
+                          <span className={`font-medium truncate ${
+                            call.status === 'COMPLETED' ? 'text-white' : 'text-red-400'
+                          }`}>
+                            {contactName || call.toNumber}
+                          </span>
+                        </div>
+                        <p className="text-xs text-gray-500 truncate">
+                          {call.type} • {call.duration ? `${call.duration}s` : 'No answer'}
                         </p>
                       </div>
 
-                      {/* Redial Button */}
-                      <button
-                        onClick={(e) => {
-                          e.stopPropagation();
-                          setPhoneNumber(formatPhoneNumber(call.toNumber.replace('+1', '')));
-                        }}
-                        className="flex-shrink-0 p-2 hover:bg-primary-500/20 rounded-lg transition-colors"
-                        title="Redial"
-                      >
-                        <Phone className="w-4 h-4 text-primary-400" />
-                      </button>
+                      {/* Time */}
+                      <span className="text-xs text-gray-500 flex-shrink-0">
+                        {formatTime(call.createdAt)}
+                      </span>
                     </div>
-                  ))}
-                </div>
+                  );
+                })
               ) : (
-                <p className="text-gray-400 text-center py-6 text-sm">No recent calls</p>
+                <div className="flex flex-col items-center justify-center h-full text-gray-500">
+                  <Phone className="w-12 h-12 mb-2 opacity-50" />
+                  <p>No calls yet</p>
+                </div>
               )}
+            </>
+          )}
+
+          {activeTab === 'contacts' && (
+            <>
+              {contacts.length > 0 ? (
+                contacts.map(contact => (
+                  <div
+                    key={contact.id}
+                    onClick={() => {
+                      setPhoneNumber(contact.phoneNumber);
+                      setShowDialpad(true);
+                    }}
+                    className="flex items-center gap-3 px-4 py-3 cursor-pointer hover:bg-[#1e1e1e] transition-colors"
+                  >
+                    <div className="w-10 h-10 rounded-full bg-blue-500/20 flex items-center justify-center">
+                      <span className="text-blue-400 font-medium">
+                        {contact.name?.charAt(0).toUpperCase() || '?'}
+                      </span>
+                    </div>
+                    <div className="flex-1">
+                      <p className="text-white font-medium">{contact.name || 'Unknown'}</p>
+                      <p className="text-xs text-gray-500">{contact.phoneNumber}</p>
+                    </div>
+                    {contact.favorite && <Star className="w-4 h-4 text-yellow-400 fill-yellow-400" />}
+                  </div>
+                ))
+              ) : (
+                <div className="flex flex-col items-center justify-center h-full text-gray-500">
+                  <User className="w-12 h-12 mb-2 opacity-50" />
+                  <p>No contacts</p>
+                  <button
+                    onClick={() => navigate('/messaging')}
+                    className="mt-2 text-blue-400 text-sm hover:underline"
+                  >
+                    Add contacts
+                  </button>
+                </div>
+              )}
+            </>
+          )}
+
+          {activeTab === 'voicemail' && (
+            <div className="flex flex-col items-center justify-center h-full text-gray-500">
+              <Voicemail className="w-12 h-12 mb-2 opacity-50" />
+              <p>No voicemails</p>
+            </div>
+          )}
+        </div>
+      </div>
+
+      {/* Center Panel - Call Details / Active Call */}
+      <div className="flex-1 flex flex-col bg-[#0a0a0a]">
+        {currentCall ? (
+          /* Active Call UI */
+          <div className="flex-1 flex flex-col items-center justify-center">
+            {/* Caller Avatar */}
+            <div className="w-32 h-32 rounded-full bg-gradient-to-br from-blue-500 to-purple-600 flex items-center justify-center mb-6 animate-pulse">
+              <User className="w-16 h-16 text-white" />
             </div>
 
-            {/* Quick Actions */}
-            <div className="glass-card p-4">
-              <h3 className="text-sm font-semibold text-gray-300 mb-3">Quick Actions</h3>
-              <div className="space-y-2">
+            {/* Number/Name */}
+            <h2 className="text-3xl font-semibold text-white mb-2">
+              {getContactName(currentCall.displayNumber) || currentCall.displayNumber}
+            </h2>
+
+            {/* Status */}
+            <p className="text-gray-400 mb-2">
+              {currentCall.status === 'RINGING' ? 'Calling...' :
+               currentCall.status === 'IN_PROGRESS' ? 'Connected' : currentCall.status}
+            </p>
+
+            {/* Duration */}
+            <p className="text-2xl font-mono text-blue-400 mb-8">
+              {formatDuration(currentCall.duration || 0)}
+            </p>
+
+            {/* Call Controls */}
+            <div className="flex items-center gap-6">
+              <button
+                onClick={() => {
+                  if (activeConnection) activeConnection.mute(!muted);
+                  setMuted(!muted);
+                }}
+                className={`w-14 h-14 rounded-full flex items-center justify-center transition-colors ${
+                  muted ? 'bg-red-500' : 'bg-gray-700 hover:bg-gray-600'
+                }`}
+              >
+                {muted ? <MicOff className="w-6 h-6 text-white" /> : <Mic className="w-6 h-6 text-white" />}
+              </button>
+
+              <button
+                onClick={endCall}
+                className="w-16 h-16 rounded-full bg-red-500 hover:bg-red-600 flex items-center justify-center transition-colors"
+              >
+                <PhoneOff className="w-7 h-7 text-white" />
+              </button>
+
+              <button
+                onClick={() => setSpeaker(!speaker)}
+                className={`w-14 h-14 rounded-full flex items-center justify-center transition-colors ${
+                  speaker ? 'bg-blue-500' : 'bg-gray-700 hover:bg-gray-600'
+                }`}
+              >
+                {speaker ? <Volume2 className="w-6 h-6 text-white" /> : <VolumeX className="w-6 h-6 text-white" />}
+              </button>
+            </div>
+          </div>
+        ) : selectedCall ? (
+          /* Selected Call Details */
+          <div className="flex-1 flex flex-col">
+            {/* Header */}
+            <div className="p-4 border-b border-gray-800 flex items-center justify-between">
+              <div className="flex items-center gap-3">
+                <div className="w-12 h-12 rounded-full bg-gray-700 flex items-center justify-center">
+                  <User className="w-6 h-6 text-gray-400" />
+                </div>
+                <div>
+                  <h2 className="text-lg font-semibold text-white">
+                    {getContactName(selectedCall.toNumber) || selectedCall.toNumber}
+                  </h2>
+                  <p className="text-sm text-gray-400">{selectedCall.toNumber}</p>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2">
                 <button
-                  onClick={() => navigate('/campaigns')}
-                  className="w-full text-left px-4 py-3 bg-dark-elevated hover:bg-dark-card rounded-lg text-sm text-white transition-colors flex items-center gap-2"
+                  onClick={() => makeCall(selectedCall.toNumber)}
+                  className="p-2 bg-blue-500 hover:bg-blue-600 rounded-full transition-colors"
                 >
-                  <List className="w-4 h-4" />
-                  View Campaigns
+                  <Phone className="w-5 h-5 text-white" />
                 </button>
-                <button
-                  onClick={() => navigate('/billing')}
-                  className="w-full text-left px-4 py-3 bg-dark-elevated hover:bg-dark-card rounded-lg text-sm text-white transition-colors flex items-center gap-2"
-                >
-                  <CreditCard className="w-4 h-4" />
-                  Purchase Phone Number
+                <button className="p-2 hover:bg-gray-800 rounded-full transition-colors">
+                  <MessageSquare className="w-5 h-5 text-gray-400" />
+                </button>
+                <button className="p-2 hover:bg-gray-800 rounded-full transition-colors">
+                  <MoreVertical className="w-5 h-5 text-gray-400" />
                 </button>
               </div>
             </div>
+
+            {/* Call Info */}
+            <div className="flex-1 p-6">
+              <div className="bg-[#121212] rounded-xl p-4 mb-4">
+                <div className="flex items-center gap-3 mb-3">
+                  {getCallIcon(selectedCall)}
+                  <span className="text-white font-medium">
+                    {selectedCall.type} call
+                  </span>
+                  <span className="text-gray-500 text-sm">
+                    {new Date(selectedCall.createdAt).toLocaleString()}
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-2 gap-4 text-sm">
+                  <div>
+                    <p className="text-gray-500">Duration</p>
+                    <p className="text-white">{selectedCall.duration ? `${selectedCall.duration} seconds` : 'N/A'}</p>
+                  </div>
+                  <div>
+                    <p className="text-gray-500">Status</p>
+                    <p className={selectedCall.status === 'COMPLETED' ? 'text-green-400' : 'text-red-400'}>
+                      {selectedCall.status}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              {/* Quick Actions */}
+              <div className="flex gap-3 mb-3">
+                <button
+                  onClick={() => makeCall(selectedCall.toNumber)}
+                  className="flex-1 py-3 bg-blue-500 hover:bg-blue-600 rounded-lg text-white font-medium transition-colors flex items-center justify-center gap-2"
+                >
+                  <Phone className="w-4 h-4" />
+                  Call Back
+                </button>
+                <button className="flex-1 py-3 bg-gray-800 hover:bg-gray-700 rounded-lg text-white font-medium transition-colors flex items-center justify-center gap-2">
+                  <MessageSquare className="w-4 h-4" />
+                  Send Message
+                </button>
+              </div>
+
+              {/* Save Contact Button - Show only if not already a contact */}
+              {!getContactName(selectedCall.toNumber) && (
+                <button
+                  onClick={() => openSaveContactModal(selectedCall.toNumber)}
+                  className="w-full py-3 bg-green-600 hover:bg-green-700 rounded-lg text-white font-medium transition-colors flex items-center justify-center gap-2"
+                >
+                  <UserPlus className="w-4 h-4" />
+                  Save as Contact
+                </button>
+              )}
+            </div>
+          </div>
+        ) : (
+          /* Empty State */
+          <div className="flex-1 flex flex-col items-center justify-center text-gray-500">
+            <Phone className="w-16 h-16 mb-4 opacity-30" />
+            <p className="text-lg">Select a call to view details</p>
+            <p className="text-sm">or use the dialpad to make a call</p>
+          </div>
+        )}
+      </div>
+
+      {/* Right Panel - Dialpad */}
+      <div className={`w-80 bg-[#121212] border-l border-gray-800 flex flex-col transition-all ${
+        showDialpad ? 'translate-x-0' : 'translate-x-full'
+      }`}>
+        {/* Header */}
+        <div className="p-4 border-b border-gray-800">
+          <div className="flex items-center justify-between">
+            <h2 className="text-lg font-semibold text-white">Dialpad</h2>
+            {phoneNumbers.length > 0 && (
+              <select
+                value={selectedFromNumber || ''}
+                onChange={(e) => setSelectedFromNumber(e.target.value)}
+                className="bg-[#1e1e1e] text-white text-sm px-3 py-1.5 rounded-lg outline-none"
+              >
+                {phoneNumbers.map(num => (
+                  <option key={num.id} value={num.id}>{num.phoneNumber}</option>
+                ))}
+              </select>
+            )}
           </div>
         </div>
+
+        {/* Number Display */}
+        <div className="p-4">
+          <div className="relative">
+            <input
+              type="text"
+              value={phoneNumber}
+              onChange={(e) => setPhoneNumber(e.target.value)}
+              placeholder="Enter a number"
+              className="w-full bg-transparent text-white text-2xl text-center font-light py-4 outline-none"
+            />
+            {phoneNumber && (
+              <button
+                onClick={() => setPhoneNumber('')}
+                className="absolute right-0 top-1/2 -translate-y-1/2 p-2 hover:bg-gray-800 rounded-full"
+              >
+                <X className="w-5 h-5 text-gray-400" />
+              </button>
+            )}
+          </div>
+        </div>
+
+        {/* Dialpad Grid */}
+        <div className="flex-1 px-4">
+          <div className="grid grid-cols-3 gap-2">
+            {[
+              { num: '1', sub: '' },
+              { num: '2', sub: 'ABC' },
+              { num: '3', sub: 'DEF' },
+              { num: '4', sub: 'GHI' },
+              { num: '5', sub: 'JKL' },
+              { num: '6', sub: 'MNO' },
+              { num: '7', sub: 'PQRS' },
+              { num: '8', sub: 'TUV' },
+              { num: '9', sub: 'WXYZ' },
+              { num: '*', sub: '' },
+              { num: '0', sub: '+' },
+              { num: '#', sub: '' },
+            ].map(({ num, sub }) => (
+              <button
+                key={num}
+                onClick={() => handleNumberInput(num)}
+                disabled={calling}
+                className="h-16 rounded-full bg-[#1e1e1e] hover:bg-[#2a2a2a] active:bg-[#333] transition-colors flex flex-col items-center justify-center disabled:opacity-50"
+              >
+                <span className="text-2xl text-white font-light">{num}</span>
+                {sub && <span className="text-[10px] text-gray-500 tracking-widest">{sub}</span>}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* Call Button */}
+        <div className="p-4 space-y-3">
+          {/* Backspace */}
+          {phoneNumber && (
+            <button
+              onClick={handleBackspace}
+              className="w-full py-3 text-gray-400 hover:text-white transition-colors flex items-center justify-center gap-2"
+            >
+              <ChevronLeft className="w-5 h-5" />
+              Delete
+            </button>
+          )}
+
+          {/* Call Button */}
+          <button
+            onClick={() => makeCall()}
+            disabled={calling || phoneNumber.replace(/\D/g, '').length < 10 || !deviceReady}
+            className="w-full py-4 bg-green-500 hover:bg-green-600 disabled:bg-gray-700 disabled:cursor-not-allowed rounded-full text-white font-medium transition-colors flex items-center justify-center gap-2"
+          >
+            <Phone className="w-5 h-5" />
+            {!deviceReady ? 'Connecting...' : 'Call'}
+          </button>
+
+          {/* Audio Status */}
+          {deviceReady && (
+            <div className="flex items-center justify-center gap-2 text-xs text-gray-500">
+              <div className="w-2 h-2 bg-green-400 rounded-full animate-pulse" />
+              Audio ready
+            </div>
+          )}
+
+          {/* Save Contact from Dialpad */}
+          {phoneNumber && phoneNumber.replace(/\D/g, '').length >= 10 && !getContactName(phoneNumber) && (
+            <button
+              onClick={() => openSaveContactModal(phoneNumber)}
+              className="w-full py-2 mt-2 text-blue-400 hover:text-blue-300 transition-colors flex items-center justify-center gap-2 text-sm"
+            >
+              <UserPlus className="w-4 h-4" />
+              Save as Contact
+            </button>
+          )}
+        </div>
       </div>
+
+      {/* Save Contact Modal */}
+      {showSaveContactModal && (
+        <div className="fixed inset-0 bg-black/70 flex items-center justify-center z-50">
+          <div className="bg-[#1e1e1e] rounded-2xl w-full max-w-md mx-4 overflow-hidden">
+            {/* Modal Header */}
+            <div className="p-4 border-b border-gray-800 flex items-center justify-between">
+              <h3 className="text-lg font-semibold text-white">Save Contact</h3>
+              <button
+                onClick={() => setShowSaveContactModal(false)}
+                className="p-2 hover:bg-gray-800 rounded-full transition-colors"
+              >
+                <X className="w-5 h-5 text-gray-400" />
+              </button>
+            </div>
+
+            {/* Modal Body */}
+            <div className="p-4 space-y-4">
+              {/* Phone Number */}
+              <div>
+                <label className="block text-sm text-gray-400 mb-1">Phone Number</label>
+                <input
+                  type="text"
+                  value={saveContactData.phoneNumber}
+                  onChange={(e) => setSaveContactData({ ...saveContactData, phoneNumber: e.target.value })}
+                  className="w-full bg-[#121212] text-white px-4 py-3 rounded-lg outline-none focus:ring-2 focus:ring-blue-500/50"
+                  placeholder="Phone number"
+                />
+              </div>
+
+              {/* Name */}
+              <div>
+                <label className="block text-sm text-gray-400 mb-1">Name</label>
+                <input
+                  type="text"
+                  value={saveContactData.name}
+                  onChange={(e) => setSaveContactData({ ...saveContactData, name: e.target.value })}
+                  className="w-full bg-[#121212] text-white px-4 py-3 rounded-lg outline-none focus:ring-2 focus:ring-blue-500/50"
+                  placeholder="Contact name"
+                />
+              </div>
+
+              {/* Email */}
+              <div>
+                <label className="block text-sm text-gray-400 mb-1">Email (Optional)</label>
+                <input
+                  type="email"
+                  value={saveContactData.email}
+                  onChange={(e) => setSaveContactData({ ...saveContactData, email: e.target.value })}
+                  className="w-full bg-[#121212] text-white px-4 py-3 rounded-lg outline-none focus:ring-2 focus:ring-blue-500/50"
+                  placeholder="email@example.com"
+                />
+              </div>
+
+              {/* Notes */}
+              <div>
+                <label className="block text-sm text-gray-400 mb-1">Notes (Optional)</label>
+                <textarea
+                  value={saveContactData.notes}
+                  onChange={(e) => setSaveContactData({ ...saveContactData, notes: e.target.value })}
+                  className="w-full bg-[#121212] text-white px-4 py-3 rounded-lg outline-none focus:ring-2 focus:ring-blue-500/50 resize-none"
+                  rows={3}
+                  placeholder="Add notes about this contact..."
+                />
+              </div>
+            </div>
+
+            {/* Modal Footer */}
+            <div className="p-4 border-t border-gray-800 flex gap-3">
+              <button
+                onClick={() => setShowSaveContactModal(false)}
+                className="flex-1 py-3 bg-gray-800 hover:bg-gray-700 rounded-lg text-white font-medium transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                onClick={saveContact}
+                className="flex-1 py-3 bg-green-600 hover:bg-green-700 rounded-lg text-white font-medium transition-colors flex items-center justify-center gap-2"
+              >
+                <UserPlus className="w-4 h-4" />
+                Save Contact
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

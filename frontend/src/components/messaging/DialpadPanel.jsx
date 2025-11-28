@@ -6,6 +6,15 @@
 import React, { useState, useEffect, useRef } from 'react';
 import ContactAvatar from './ContactAvatar';
 
+// Singleton AudioContext to prevent memory leaks
+let sharedAudioContext = null;
+const getAudioContext = () => {
+  if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
+    sharedAudioContext = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  return sharedAudioContext;
+};
+
 const DialpadPanel = ({
   contact,
   onCall,
@@ -48,28 +57,39 @@ const DialpadPanel = ({
   };
 
   const playDialTone = (digit) => {
-    // Simple beep sound (can be enhanced with actual DTMF tones)
-    const audioContext = new (window.AudioContext || window.webkitAudioContext)();
-    const oscillator = audioContext.createOscillator();
-    const gainNode = audioContext.createGain();
+    try {
+      // Use shared AudioContext to prevent memory leaks
+      const audioContext = getAudioContext();
 
-    const frequencies = {
-      '1': [697, 1209], '2': [697, 1336], '3': [697, 1477],
-      '4': [770, 1209], '5': [770, 1336], '6': [770, 1477],
-      '7': [852, 1209], '8': [852, 1336], '9': [852, 1477],
-      '*': [941, 1209], '0': [941, 1336], '#': [941, 1477],
-    };
+      // Resume context if suspended (browser autoplay policy)
+      if (audioContext.state === 'suspended') {
+        audioContext.resume();
+      }
 
-    oscillator.frequency.value = frequencies[digit]?.[0] || 440;
-    oscillator.connect(gainNode);
-    gainNode.connect(audioContext.destination);
-    gainNode.gain.value = 0.1;
+      const oscillator = audioContext.createOscillator();
+      const gainNode = audioContext.createGain();
 
-    oscillator.start();
-    setTimeout(() => {
-      oscillator.stop();
-      audioContext.close();
-    }, 100);
+      const frequencies = {
+        '1': [697, 1209], '2': [697, 1336], '3': [697, 1477],
+        '4': [770, 1209], '5': [770, 1336], '6': [770, 1477],
+        '7': [852, 1209], '8': [852, 1336], '9': [852, 1477],
+        '*': [941, 1209], '0': [941, 1336], '#': [941, 1477],
+      };
+
+      oscillator.frequency.value = frequencies[digit]?.[0] || 440;
+      oscillator.connect(gainNode);
+      gainNode.connect(audioContext.destination);
+      gainNode.gain.value = 0.1;
+
+      oscillator.start();
+      setTimeout(() => {
+        oscillator.stop();
+        oscillator.disconnect();
+        gainNode.disconnect();
+      }, 100);
+    } catch (error) {
+      console.error('Failed to play dial tone:', error);
+    }
   };
 
   const handleBackspace = () => {

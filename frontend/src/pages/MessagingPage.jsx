@@ -116,11 +116,11 @@ const MessagingPage = () => {
         const response = await sessionsAPI.getSession(sessionId);
         const session = response.data.data;
 
-        setActiveCall({
-          ...activeCall,
+        setActiveCall(prev => prev ? {
+          ...prev,
           status: session.status,
           duration: session.duration,
-        });
+        } : null);
 
         if (['COMPLETED', 'FAILED', 'NO_ANSWER', 'BUSY', 'CANCELLED'].includes(session.status)) {
           stopPolling();

@@ -163,15 +163,21 @@ export const requireOrganization = async (
 /**
  * Generate JWT token
  */
-export function generateToken(payload: JWTPayload, expiresIn?: string): string {
+export function generateToken(payload: JWTPayload, expiresIn?: string | number): string {
   const secret = process.env.JWT_SECRET;
   if (!secret) {
     throw new Error('JWT_SECRET not configured');
   }
 
-  return jwt.sign(payload, secret, {
-    expiresIn: expiresIn || process.env.JWT_EXPIRES_IN || '7d',
-  });
+  // Use numeric seconds for expiresIn to satisfy newer @types/jsonwebtoken
+  const expiration = expiresIn || process.env.JWT_EXPIRES_IN || '7d';
+  const expiresInSeconds = typeof expiration === 'number' ? expiration :
+    expiration === '7d' ? 7 * 24 * 60 * 60 :
+    expiration === '30d' ? 30 * 24 * 60 * 60 :
+    expiration === '1h' ? 60 * 60 :
+    7 * 24 * 60 * 60; // Default 7 days
+
+  return jwt.sign(payload as object, secret, { expiresIn: expiresInSeconds });
 }
 
 /**
@@ -183,9 +189,10 @@ export function generateRefreshToken(payload: JWTPayload): string {
     throw new Error('JWT_SECRET not configured');
   }
 
-  return jwt.sign(payload, secret, {
-    expiresIn: process.env.JWT_REFRESH_EXPIRES_IN || '30d',
-  });
+  // 30 days in seconds
+  const expiresInSeconds = 30 * 24 * 60 * 60;
+
+  return jwt.sign(payload as object, secret, { expiresIn: expiresInSeconds });
 }
 
 /**

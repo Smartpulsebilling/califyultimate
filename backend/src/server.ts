@@ -65,14 +65,18 @@ if (process.env.NODE_ENV === 'development') {
 // Rate limiting (disabled in development to avoid 429 errors)
 if (process.env.NODE_ENV === 'production') {
   const limiter = rateLimit({
-    windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '900000'), // 15 minutes
-    max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || '100'),
+    windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '60000'), // 1 minute
+    max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || '200'), // 200 requests per minute
     message: 'Too many requests from this IP, please try again later.',
     standardHeaders: true,
     legacyHeaders: false,
+    skip: (req) => {
+      // Skip rate limiting for webhooks
+      return req.path.includes('/webhooks');
+    },
   });
   app.use('/api/', limiter);
-  console.log('🔒 Rate limiting enabled (production mode)');
+  console.log('🔒 Rate limiting enabled (production mode): 200 req/min');
 } else {
   console.log('⚠️  Rate limiting disabled (development mode)');
 }
@@ -85,7 +89,7 @@ app.use(dbContext);
 // ============================================
 
 // Health check
-app.get('/health', (req: Request, res: Response) => {
+app.get('/health', (_req: Request, res: Response) => {
   res.json({
     success: true,
     message: 'CalifyUltimate API is running',
@@ -110,7 +114,7 @@ app.use('/api/conversations', conversationsRoutes);
 app.use('/api/messages', messagesRoutes);
 
 // 404 Handler
-app.use((req: Request, res: Response) => {
+app.use((_req: Request, res: Response) => {
   res.status(404).json({
     success: false,
     error: 'Route not found',
@@ -118,7 +122,7 @@ app.use((req: Request, res: Response) => {
 });
 
 // Error Handler
-app.use((err: Error, req: Request, res: Response, next: any) => {
+app.use((err: Error, _req: Request, res: Response, _next: any) => {
   console.error('Error:', err);
 
   res.status(500).json({

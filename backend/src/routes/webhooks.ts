@@ -75,7 +75,7 @@ router.post('/twilio/call', async (req: Request, res: Response): Promise<void> =
  */
 router.post('/twilio/ai-call', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { CallSid, From, To, AnsweredBy } = req.body;
+    const { CallSid, AnsweredBy } = req.body;
 
     console.log(`🤖 AI Call connected: ${CallSid}`);
     console.log(`📱 AnsweredBy: ${AnsweredBy}`);
@@ -240,8 +240,8 @@ router.post('/twilio/status', async (req: Request, res: Response): Promise<void>
       CallStatus,
       CallDuration,
       RecordingUrl,
-      RecordingSid,
-      TranscriptionText,
+      RecordingSid: _RecordingSid,
+      TranscriptionText: _TranscriptionText,
     } = req.body;
 
     console.log(`📊 [WEBHOOK] Call status update: ${CallSid} - ${CallStatus}`);

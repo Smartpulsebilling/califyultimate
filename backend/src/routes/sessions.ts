@@ -52,11 +52,34 @@ router.post('/manual', async (req: Request, res: Response): Promise<void> => {
         where: {
           id: fromNumberId,
           organizationId: req.user!.organizationId!,
-          status: 'ASSIGNED',
+        },
+        include: {
+          numberSubscription: true,
         },
       });
 
       if (phoneNumber) {
+        // Check if phone number is suspended due to payment failure
+        if (phoneNumber.status === 'SUSPENDED') {
+          console.error('❌ [API] Phone number is suspended:', phoneNumber.phoneNumber);
+          res.status(403).json({
+            success: false,
+            error: 'Phone number suspended - payment required. Please update your payment method.',
+          });
+          return;
+        }
+
+        // Also check subscription status if exists
+        if (phoneNumber.numberSubscription?.status === 'SUSPENDED' ||
+            phoneNumber.numberSubscription?.status === 'CANCELLED') {
+          console.error('❌ [API] Phone number subscription is not active:', phoneNumber.phoneNumber);
+          res.status(403).json({
+            success: false,
+            error: 'Phone number subscription inactive. Please reactivate your subscription.',
+          });
+          return;
+        }
+
         fromPhoneNumber = phoneNumber.phoneNumber;
         console.log('🔵 [API] Using organization phone number:', fromPhoneNumber);
       } else {
@@ -192,11 +215,32 @@ router.post('/ai', async (req: Request, res: Response): Promise<void> => {
         where: {
           id: fromNumberId,
           organizationId: req.user!.organizationId!,
-          status: 'ASSIGNED',
+        },
+        include: {
+          numberSubscription: true,
         },
       });
 
       if (phoneNumber) {
+        // Check if phone number is suspended due to payment failure
+        if (phoneNumber.status === 'SUSPENDED') {
+          res.status(403).json({
+            success: false,
+            error: 'Phone number suspended - payment required. Please update your payment method.',
+          });
+          return;
+        }
+
+        // Also check subscription status if exists
+        if (phoneNumber.numberSubscription?.status === 'SUSPENDED' ||
+            phoneNumber.numberSubscription?.status === 'CANCELLED') {
+          res.status(403).json({
+            success: false,
+            error: 'Phone number subscription inactive. Please reactivate your subscription.',
+          });
+          return;
+        }
+
         fromPhoneNumber = phoneNumber.phoneNumber;
       }
     }
