@@ -11,10 +11,16 @@ import Stripe from 'stripe';
 
 const router = Router();
 
-// Initialize Stripe
-const stripe = process.env.STRIPE_SECRET_KEY
-  ? new Stripe(process.env.STRIPE_SECRET_KEY, { apiVersion: '2022-11-15' as const })
+// Initialize Stripe - only if we have a real key (not a placeholder)
+const stripeKey = process.env.STRIPE_SECRET_KEY;
+const isValidStripeKey = stripeKey && stripeKey.startsWith('sk_') && !stripeKey.includes('your_');
+const stripe = isValidStripeKey
+  ? new Stripe(stripeKey, { apiVersion: '2022-11-15' as const })
   : null;
+
+if (!stripe) {
+  console.warn('⚠️  Stripe not configured or invalid key - phone numbers can be purchased without payment');
+}
 
 // Number pricing by type
 const NUMBER_PRICING: Record<string, { monthly: number; stripePriceEnv: string }> = {
@@ -87,6 +93,15 @@ router.get('/search', requireOrgAdmin, async (req: Request, res: Response): Prom
       areaCode as string | undefined
     );
 
+    // Handle null/undefined response from Twilio
+    if (!availableNumbers || !Array.isArray(availableNumbers)) {
+      res.json({
+        success: true,
+        data: { numbers: [] },
+      });
+      return;
+    }
+
     res.json({
       success: true,
       data: {
@@ -134,6 +149,22 @@ router.get('/marketplace', async (req: Request, res: Response): Promise<void> =>
       country as string,
       areaCode as string | undefined
     );
+
+    // Handle null/undefined response from Twilio
+    if (!availableNumbers || !Array.isArray(availableNumbers)) {
+      res.json({
+        success: true,
+        data: {
+          numbers: [],
+          pricing: {
+            LOCAL: NUMBER_PRICING.LOCAL.monthly,
+            TOLL_FREE: NUMBER_PRICING.TOLL_FREE.monthly,
+            MOBILE: NUMBER_PRICING.MOBILE.monthly,
+          },
+        },
+      });
+      return;
+    }
 
     // Filter by contains pattern if specified
     let filteredNumbers = availableNumbers;

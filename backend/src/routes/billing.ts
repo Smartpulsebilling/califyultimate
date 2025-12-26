@@ -9,13 +9,15 @@ import Stripe from 'stripe';
 
 const router = Router();
 
-// Initialize Stripe
-const stripe = process.env.STRIPE_SECRET_KEY
-  ? new Stripe(process.env.STRIPE_SECRET_KEY, { apiVersion: '2022-11-15' as const })
+// Initialize Stripe - only if we have a real key (not a placeholder)
+const stripeKey = process.env.STRIPE_SECRET_KEY;
+const isValidStripeKey = stripeKey && stripeKey.startsWith('sk_') && !stripeKey.includes('your_');
+const stripe = isValidStripeKey
+  ? new Stripe(stripeKey, { apiVersion: '2022-11-15' as const })
   : null;
 
 if (!stripe) {
-  console.warn('⚠️  Stripe not configured. Payment processing will not work.');
+  console.warn('⚠️  Stripe not configured or invalid key. Subscriptions will work without payment processing.');
 } else {
   console.log('✅ Stripe initialized');
 }
@@ -213,35 +215,43 @@ router.post('/subscribe', requireOrgAdmin, async (req: Request, res: Response): 
     }
 
     // Update or create subscription
-    const subscription = await req.db.subscription.upsert({
-      where: { id: org.subscription?.id || 'new-id' },
-      create: {
-        plan,
-        status: 'ACTIVE',
-        billingInterval,
-        pricePerMonth: limits.price,
-        maxUsers: limits.maxUsers,
-        maxPhoneNumbers: limits.maxPhoneNumbers,
-        maxCallMinutes: limits.maxCallMinutes,
-        maxAICalls: limits.maxAICalls,
-        currentPeriodStart: new Date(),
-        currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
-        stripeCustomerId: stripeCustomerId,
-        stripeSubscriptionId: stripeSubscriptionId,
-      },
-      update: {
-        plan,
-        status: 'ACTIVE',
-        billingInterval,
-        pricePerMonth: limits.price,
-        maxUsers: limits.maxUsers,
-        maxPhoneNumbers: limits.maxPhoneNumbers,
-        maxCallMinutes: limits.maxCallMinutes,
-        maxAICalls: limits.maxAICalls,
-        stripeCustomerId: stripeCustomerId,
-        stripeSubscriptionId: stripeSubscriptionId,
-      },
-    });
+    let subscription;
+    if (org.subscription?.id) {
+      // Update existing subscription
+      subscription = await req.db.subscription.update({
+        where: { id: org.subscription.id },
+        data: {
+          plan,
+          status: 'ACTIVE',
+          billingInterval,
+          pricePerMonth: limits.price,
+          maxUsers: limits.maxUsers,
+          maxPhoneNumbers: limits.maxPhoneNumbers,
+          maxCallMinutes: limits.maxCallMinutes,
+          maxAICalls: limits.maxAICalls,
+          stripeCustomerId: stripeCustomerId,
+          stripeSubscriptionId: stripeSubscriptionId,
+        },
+      });
+    } else {
+      // Create new subscription
+      subscription = await req.db.subscription.create({
+        data: {
+          plan,
+          status: 'ACTIVE',
+          billingInterval,
+          pricePerMonth: limits.price,
+          maxUsers: limits.maxUsers,
+          maxPhoneNumbers: limits.maxPhoneNumbers,
+          maxCallMinutes: limits.maxCallMinutes,
+          maxAICalls: limits.maxAICalls,
+          currentPeriodStart: new Date(),
+          currentPeriodEnd: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+          stripeCustomerId: stripeCustomerId,
+          stripeSubscriptionId: stripeSubscriptionId,
+        },
+      });
+    }
 
     // Link to organization if new
     if (!org.subscriptionId) {
@@ -365,12 +375,16 @@ router.get('/invoices', async (req: Request, res: Response): Promise<void> => {
   try {
     const { limit = '20', offset = '0' } = req.query;
 
+    // Safely parse pagination params with bounds
+    const parsedLimit = Math.min(Math.max(1, parseInt(limit as string) || 20), 100);
+    const parsedOffset = Math.max(0, parseInt(offset as string) || 0);
+
     const [invoices, total] = await Promise.all([
       req.db.payment.findMany({
         where: { organizationId: req.user!.organizationId! },
         orderBy: { createdAt: 'desc' },
-        take: parseInt(limit as string),
-        skip: parseInt(offset as string),
+        take: parsedLimit,
+        skip: parsedOffset,
       }),
       req.db.payment.count({
         where: { organizationId: req.user!.organizationId! },

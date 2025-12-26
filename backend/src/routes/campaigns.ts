@@ -112,6 +112,10 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
   try {
     const { status, limit = '50', offset = '0' } = req.query;
 
+    // Safely parse pagination params with bounds
+    const parsedLimit = Math.min(Math.max(1, parseInt(limit as string) || 50), 100);
+    const parsedOffset = Math.max(0, parseInt(offset as string) || 0);
+
     const where: any = {
       organizationId: req.user!.organizationId!,
     };
@@ -137,8 +141,8 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
           },
         },
         orderBy: { createdAt: 'desc' },
-        take: parseInt(limit as string),
-        skip: parseInt(offset as string),
+        take: parsedLimit,
+        skip: parsedOffset,
       }),
       req.db.campaign.count({ where }),
     ]);
@@ -149,8 +153,8 @@ router.get('/', async (req: Request, res: Response): Promise<void> => {
         campaigns,
         pagination: {
           total,
-          limit: parseInt(limit as string),
-          offset: parseInt(offset as string),
+          limit: parsedLimit,
+          offset: parsedOffset,
         },
       },
     });

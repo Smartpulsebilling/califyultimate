@@ -7,10 +7,17 @@ import React, { useState, useEffect, useRef } from 'react';
 import ContactAvatar from './ContactAvatar';
 
 // Singleton AudioContext to prevent memory leaks
+// Created lazily on first user interaction to comply with browser autoplay policy
 let sharedAudioContext = null;
 const getAudioContext = () => {
   if (!sharedAudioContext || sharedAudioContext.state === 'closed') {
     sharedAudioContext = new (window.AudioContext || window.webkitAudioContext)();
+  }
+  // Resume if suspended (browser autoplay policy)
+  if (sharedAudioContext.state === 'suspended') {
+    sharedAudioContext.resume().catch((error) => {
+      console.error('Failed to resume AudioContext:', error);
+    });
   }
   return sharedAudioContext;
 };
@@ -20,6 +27,7 @@ const DialpadPanel = ({
   onCall,
   onEndCall,
   activeCall,
+  connection,
   availableNumbers = [],
   selectedFromNumber,
   onFromNumberChange,
@@ -27,6 +35,8 @@ const DialpadPanel = ({
   onMuteToggle,
   speaker,
   onSpeakerToggle,
+  deviceStatus = 'disconnected', // 'disconnected' | 'connecting' | 'ready' | 'error'
+  deviceError = null,
 }) => {
   const [phoneNumber, setPhoneNumber] = useState('');
   const [callDuration, setCallDuration] = useState(0);
@@ -45,30 +55,28 @@ const DialpadPanel = ({
   // Handle dialpad button press
   const handleDialpadPress = (digit) => {
     if (activeCall) {
-      // Send DTMF during call
-      // TODO: Implement DTMF sending
-      console.log('DTMF:', digit);
+      // Send DTMF to remote party via Twilio connection
+      if (connection && typeof connection.sendDigits === 'function') {
+        try {
+          connection.sendDigits(digit);
+        } catch (error) {
+          console.error('Failed to send DTMF digit:', error);
+        }
+      }
     } else {
       setPhoneNumber((prev) => prev + digit);
     }
 
-    // Play dial tone
+    // Play local dial tone for user feedback
     playDialTone(digit);
   };
 
   const playDialTone = (digit) => {
     try {
-      // Use shared AudioContext to prevent memory leaks
+      // Use shared AudioContext to prevent memory leaks (created on user gesture)
       const audioContext = getAudioContext();
 
-      // Resume context if suspended (browser autoplay policy)
-      if (audioContext.state === 'suspended') {
-        audioContext.resume();
-      }
-
-      const oscillator = audioContext.createOscillator();
-      const gainNode = audioContext.createGain();
-
+      // DTMF requires two simultaneous frequencies (dual-tone multi-frequency)
       const frequencies = {
         '1': [697, 1209], '2': [697, 1336], '3': [697, 1477],
         '4': [770, 1209], '5': [770, 1336], '6': [770, 1477],
@@ -76,15 +84,33 @@ const DialpadPanel = ({
         '*': [941, 1209], '0': [941, 1336], '#': [941, 1477],
       };
 
-      oscillator.frequency.value = frequencies[digit]?.[0] || 440;
-      oscillator.connect(gainNode);
+      const freqPair = frequencies[digit];
+      if (!freqPair) return;
+
+      // Create gain node for volume control
+      const gainNode = audioContext.createGain();
       gainNode.connect(audioContext.destination);
       gainNode.gain.value = 0.1;
 
-      oscillator.start();
+      // Create two oscillators for proper DTMF dual-tone
+      const oscillator1 = audioContext.createOscillator();
+      const oscillator2 = audioContext.createOscillator();
+
+      oscillator1.frequency.value = freqPair[0]; // Low frequency
+      oscillator2.frequency.value = freqPair[1]; // High frequency
+
+      oscillator1.connect(gainNode);
+      oscillator2.connect(gainNode);
+
+      oscillator1.start();
+      oscillator2.start();
+
+      // Stop and cleanup after 100ms
       setTimeout(() => {
-        oscillator.stop();
-        oscillator.disconnect();
+        oscillator1.stop();
+        oscillator2.stop();
+        oscillator1.disconnect();
+        oscillator2.disconnect();
         gainNode.disconnect();
       }, 100);
     } catch (error) {
@@ -258,12 +284,60 @@ const DialpadPanel = ({
     );
   }
 
+  // Device status indicator component
+  const DeviceStatusIndicator = () => {
+    const statusConfig = {
+      disconnected: {
+        color: 'bg-gray-500',
+        pulse: false,
+        label: 'Disconnected',
+        textColor: 'text-gray-400',
+      },
+      connecting: {
+        color: 'bg-yellow-500',
+        pulse: true,
+        label: 'Connecting...',
+        textColor: 'text-yellow-400',
+      },
+      ready: {
+        color: 'bg-green-500',
+        pulse: false,
+        label: 'Ready',
+        textColor: 'text-green-400',
+      },
+      error: {
+        color: 'bg-red-500',
+        pulse: true,
+        label: deviceError?.code ? `Error ${deviceError.code}` : 'Error',
+        textColor: 'text-red-400',
+      },
+    };
+
+    const config = statusConfig[deviceStatus] || statusConfig.disconnected;
+
+    return (
+      <div className="flex items-center gap-2" title={deviceError?.message || config.label}>
+        <div className={`w-2 h-2 rounded-full ${config.color} ${config.pulse ? 'animate-pulse' : ''}`} />
+        <span className={`text-xs ${config.textColor}`}>{config.label}</span>
+      </div>
+    );
+  };
+
   // Default dialpad view
   return (
     <div className="w-80 h-full flex flex-col bg-gray-900 border-l border-gray-700">
-      {/* Header */}
+      {/* Header with device status */}
       <div className="p-4 border-b border-gray-700">
-        <h2 className="text-xl font-semibold text-white font-orbitron">Dialpad</h2>
+        <div className="flex items-center justify-between">
+          <h2 className="text-xl font-semibold text-white font-orbitron">Dialpad</h2>
+          <DeviceStatusIndicator />
+        </div>
+        {/* Show error message if device has error */}
+        {deviceStatus === 'error' && deviceError?.message && (
+          <p className="mt-2 text-xs text-red-400 bg-red-500/10 px-2 py-1 rounded">
+            {deviceError.message}
+          </p>
+        )}
       </div>
 
       {/* Contact card or phone input */}

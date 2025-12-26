@@ -50,8 +50,9 @@ export default function Login() {
         toast.error(result.error);
       }
     } catch (err) {
-      setError('Login failed');
-      toast.error('Login failed');
+      const errorMsg = err.response?.data?.message || err.message || 'Login failed';
+      setError(errorMsg);
+      toast.error(errorMsg);
     } finally {
       setLoading(false);
     }
@@ -72,8 +73,9 @@ export default function Login() {
         toast.error(result.error);
       }
     } catch (err) {
-      setError('Registration failed');
-      toast.error('Registration failed');
+      const errorMsg = err.response?.data?.message || err.message || 'Registration failed';
+      setError(errorMsg);
+      toast.error(errorMsg);
     } finally {
       setLoading(false);
     }
@@ -311,7 +313,7 @@ export default function Login() {
             to="/"
             className="text-gray-400 hover:text-primary-400 transition-colors text-sm"
           >
-            � Back to Home
+            ← Back to Home
           </Link>
         </div>
       </div>

@@ -4,11 +4,176 @@
  */
 
 import { Router, Request, Response } from 'express';
-import { PrismaClient } from '@prisma/client';
 import { twilioService } from '../services/twilioService';
 
 const router = Router();
-const prisma = new PrismaClient();
+
+// ============================================
+// HEALTH CHECK ENDPOINT
+// ============================================
+
+/**
+ * GET /api/webhooks/health
+ * Health check endpoint to verify webhooks are accessible
+ * Twilio and other services can use this to verify connectivity
+ */
+router.get('/health', (_req: Request, res: Response): void => {
+  res.status(200).json({
+    status: 'ok',
+    service: 'CalifyUltimate Webhooks',
+    timestamp: new Date().toISOString(),
+    twilioConfigured: twilioService.isConfigured(),
+  });
+});
+
+/**
+ * POST /api/webhooks/health
+ * POST version for Twilio TwiML App validation
+ */
+router.post('/health', (_req: Request, res: Response): void => {
+  res.type('text/xml');
+  res.send(`<?xml version="1.0" encoding="UTF-8"?>
+<Response>
+  <Say>CalifyUltimate webhooks are working correctly.</Say>
+</Response>`);
+});
+
+// ============================================
+// TWILIO ERROR WEBHOOK
+// ============================================
+
+/**
+ * POST /api/webhooks/twilio/error
+ * Handle Twilio error callbacks and log A-codes
+ */
+router.post('/twilio/error', async (req: Request, res: Response): Promise<void> => {
+  try {
+    const {
+      ErrorCode,
+      ErrorUrl,
+      ErrorMessage,
+      CallSid,
+      AccountSid,
+      From,
+      To,
+    } = req.body;
+
+    // Structured error logging
+    const errorInfo = {
+      timestamp: new Date().toISOString(),
+      errorCode: ErrorCode,
+      errorMessage: ErrorMessage,
+      errorUrl: ErrorUrl,
+      callSid: CallSid,
+      accountSid: AccountSid,
+      from: From,
+      to: To,
+    };
+
+    console.error('🚨 [TWILIO ERROR] A-Code Error Received:');
+    console.error(JSON.stringify(errorInfo, null, 2));
+
+    // Map common A-codes to human-readable messages
+    const aCodeMessages: Record<string, string> = {
+      '31000': 'Network connectivity issue - check internet connection',
+      '31005': 'HANGUP - TwiML application not configured correctly',
+      '31100': 'Token generation failed - check TWILIO_TWIML_APP_SID',
+      '31101': 'Token validation failed - check TWILIO_API_KEY/SECRET',
+      '31102': 'Invalid TwiML App - verify app exists in Twilio console',
+      '31108': 'Webhook unreachable - use public URL not localhost',
+      '31201': 'Invalid call parameters',
+      '31205': 'JWT token expired',
+      '11200': 'HTTP retrieval failure - webhook URL unreachable',
+      '11205': 'HTTP connection failure',
+      '11206': 'Error processing TwiML',
+      '12100': 'Document parse failure - TwiML syntax error',
+      '21217': 'Phone number not verified - trial account limitation',
+      '21608': 'Invalid FROM phone number',
+      '20003': 'Authentication failed - check credentials',
+    };
+
+    const humanMessage = aCodeMessages[ErrorCode] || 'Unknown error';
+    console.error(`🔴 [TWILIO ERROR] ${ErrorCode}: ${humanMessage}`);
+
+    // Log to database for analytics
+    if (CallSid) {
+      const session = await req.db.callSession.findFirst({
+        where: { twilioCallSid: CallSid }
+      });
+
+      if (session) {
+        await req.db.callSession.update({
+          where: { id: session.id },
+          data: {
+            status: 'FAILED',
+            disposition: 'FAILED',
+            notes: `Twilio Error ${ErrorCode}: ${humanMessage}`,
+            endedAt: new Date(),
+          },
+        });
+        console.log(`❌ [TWILIO ERROR] Session ${session.id} marked as FAILED`);
+      }
+    }
+
+    // Log error to console with structured format for log aggregation
+    // Note: Using console instead of audit log since TWILIO_ERROR is not in AuditAction enum
+    console.error('📊 [TWILIO_ERROR_LOG]', JSON.stringify({
+      timestamp: new Date().toISOString(),
+      type: 'TWILIO_ERROR',
+      callSid: CallSid || 'unknown',
+      errorCode: ErrorCode,
+      errorMessage: ErrorMessage,
+      humanMessage,
+      from: From,
+      to: To,
+    }));
+
+    res.status(200).send('Error logged');
+  } catch (error) {
+    console.error('❌ [TWILIO ERROR] Failed to process error webhook:', error);
+    res.status(200).send('Error processed');
+  }
+});
+
+/**
+ * GET /api/webhooks/twilio/errors/recent
+ * Get recent Twilio errors for debugging
+ */
+router.get('/twilio/errors/recent', async (req: Request, res: Response): Promise<void> => {
+  try {
+    // Fetch recent failed calls with error notes
+    const recentErrors = await req.db.callSession.findMany({
+      where: {
+        status: 'FAILED',
+        notes: { contains: 'Twilio Error' },
+      },
+      orderBy: { createdAt: 'desc' },
+      take: 20,
+      select: {
+        id: true,
+        twilioCallSid: true,
+        status: true,
+        notes: true,
+        fromNumber: true,
+        toNumber: true,
+        createdAt: true,
+        endedAt: true,
+      },
+    });
+
+    res.status(200).json({
+      success: true,
+      data: recentErrors,
+      count: recentErrors.length,
+    });
+  } catch (error) {
+    console.error('Failed to fetch recent errors:', error);
+    res.status(500).json({
+      success: false,
+      error: 'Failed to fetch recent errors',
+    });
+  }
+});
 
 // Helper function to map Twilio status to our CallStatus enum
 function mapTwilioStatusToCallStatus(twilioStatus: string): string {
@@ -85,7 +250,7 @@ router.post('/twilio/ai-call', async (req: Request, res: Response): Promise<void
       console.log('🔇 Voicemail detected, hanging up');
 
       // Update session to mark voicemail detected
-      await prisma.callSession.updateMany({
+      await req.db.callSession.updateMany({
         where: { twilioCallSid: CallSid },
         data: {
           voicemailDetected: true,
@@ -102,7 +267,7 @@ router.post('/twilio/ai-call', async (req: Request, res: Response): Promise<void
     }
 
     // Fetch AI script from database using CallSid
-    const session = await prisma.callSession.findFirst({
+    const session = await req.db.callSession.findFirst({
       where: { twilioCallSid: CallSid }
     });
 
@@ -141,7 +306,7 @@ router.post('/twilio/incoming', async (req: Request, res: Response): Promise<voi
     console.log(`📞 Incoming call: ${CallSid} from ${From} to ${To}`);
 
     // Find the organization that owns this phone number
-    const phoneNumber = await prisma.phoneNumber.findFirst({
+    const phoneNumber = await req.db.phoneNumber.findFirst({
       where: { phoneNumber: To },
       include: { organization: true },
     });
@@ -154,26 +319,8 @@ router.post('/twilio/incoming', async (req: Request, res: Response): Promise<voi
       return;
     }
 
-    // Create inbound call session
-    const session = await prisma.callSession.create({
-      data: {
-        type: 'MANUAL',
-        direction: 'INBOUND',
-        status: 'RINGING',
-        fromNumber: From,
-        toNumber: To,
-        organizationId: phoneNumber.organizationId,
-        userId: phoneNumber.assignedToUserId || phoneNumber.organizationId, // Use assigned user or org admin
-        phoneNumberId: phoneNumber.id,
-        twilioCallSid: CallSid,
-        startedAt: new Date(),
-      },
-    });
-
-    console.log(`✅ Created inbound call session: ${session.id}`);
-
-    // Find available agents in the organization
-    const availableAgents = await prisma.user.findMany({
+    // Find available agents in the organization first
+    const availableAgents = await req.db.user.findMany({
       where: {
         organizationId: phoneNumber.organizationId,
         status: 'ACTIVE',
@@ -182,12 +329,57 @@ router.post('/twilio/incoming', async (req: Request, res: Response): Promise<voi
       take: 5, // Get first 5 available agents
     });
 
+    // Determine userId: assigned user, first available agent, or first org admin
+    let assignedUserId = phoneNumber.assignedToUserId;
+    if (!assignedUserId && availableAgents.length > 0) {
+      assignedUserId = availableAgents[0].id;
+    }
+
+    if (!assignedUserId) {
+      // No agents available - find any org admin
+      const orgAdmin = await req.db.user.findFirst({
+        where: {
+          organizationId: phoneNumber.organizationId,
+          role: 'ORG_ADMIN',
+        },
+      });
+      if (orgAdmin) {
+        assignedUserId = orgAdmin.id;
+      }
+    }
+
+    if (!assignedUserId) {
+      console.warn(`⚠️  No users found for organization: ${phoneNumber.organizationId}`);
+      const errorTwiml = '<Response><Say>This organization has no available agents. Goodbye.</Say><Hangup/></Response>';
+      res.type('text/xml');
+      res.send(errorTwiml);
+      return;
+    }
+
+    // Create inbound call session
+    const session = await req.db.callSession.create({
+      data: {
+        type: 'MANUAL',
+        direction: 'INBOUND',
+        status: 'RINGING',
+        fromNumber: From,
+        toNumber: To,
+        organizationId: phoneNumber.organizationId,
+        userId: assignedUserId,
+        phoneNumberId: phoneNumber.id,
+        twilioCallSid: CallSid,
+        startedAt: new Date(),
+      },
+    });
+
+    console.log(`✅ Created inbound call session: ${session.id}`);
+
     if (availableAgents.length === 0) {
       console.warn(`⚠️  No available agents for organization: ${phoneNumber.organizationId}`);
       const voicemailTwiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Say voice="alice">Thank you for calling. All agents are currently unavailable. Please leave a message after the beep.</Say>
-  <Record maxLength="120" transcribe="true" transcribeCallback="/api/webhooks/twilio/transcription"/>
+  <Record maxLength="120" transcribe="true" transcribeCallback="${process.env.TWILIO_WEBHOOK_URL || ''}/api/webhooks/twilio/transcription"/>
   <Say voice="alice">Thank you for your message. Goodbye.</Say>
 </Response>`;
       res.type('text/xml');
@@ -240,14 +432,14 @@ router.post('/twilio/status', async (req: Request, res: Response): Promise<void>
       CallStatus,
       CallDuration,
       RecordingUrl,
-      RecordingSid: _RecordingSid,
-      TranscriptionText: _TranscriptionText,
+      RecordingSid,
+      TranscriptionText,
     } = req.body;
 
     console.log(`📊 [WEBHOOK] Call status update: ${CallSid} - ${CallStatus}`);
 
     // Find the call session by Twilio SID
-    const session = await prisma.callSession.findFirst({
+    const session = await req.db.callSession.findFirst({
       where: { twilioCallSid: CallSid }
     });
 
@@ -268,13 +460,24 @@ router.post('/twilio/status', async (req: Request, res: Response): Promise<void>
 
     // Update duration if provided
     if (CallDuration) {
-      updateData.duration = parseInt(CallDuration);
+      const parsedDuration = parseInt(CallDuration);
+      updateData.duration = isNaN(parsedDuration) ? 0 : parsedDuration;
     }
 
     // Set endedAt for completed/failed calls
     if (['completed', 'failed', 'busy', 'no-answer', 'canceled'].includes(CallStatus)) {
       updateData.endedAt = new Date();
-      updateData.disposition = CallStatus.toUpperCase().replace('-', '_');
+      // Map Twilio status to valid CallDisposition enum values
+      const dispositionMap: Record<string, string> = {
+        'completed': 'ANSWERED',
+        'failed': 'FAILED',
+        'busy': 'BUSY',
+        'no-answer': 'NO_ANSWER',
+        'canceled': 'FAILED',
+      };
+      if (dispositionMap[CallStatus]) {
+        updateData.disposition = dispositionMap[CallStatus];
+      }
     }
 
     // Add recording URL if available
@@ -283,8 +486,19 @@ router.post('/twilio/status', async (req: Request, res: Response): Promise<void>
       console.log(`🎙️  [WEBHOOK] Recording available: ${RecordingUrl}`);
     }
 
+    // Add recording SID if available
+    if (RecordingSid) {
+      updateData.recordingSid = RecordingSid;
+    }
+
+    // Add transcription if available
+    if (TranscriptionText) {
+      updateData.transcription = TranscriptionText;
+      console.log(`📝 [WEBHOOK] Transcription available for ${CallSid}`);
+    }
+
     // Update the session in database
-    const updatedSession = await prisma.callSession.update({
+    const updatedSession = await req.db.callSession.update({
       where: { id: session.id },
       data: updateData,
     });
@@ -301,7 +515,8 @@ router.post('/twilio/status', async (req: Request, res: Response): Promise<void>
     res.status(200).send('OK');
   } catch (error) {
     console.error('❌ [WEBHOOK] Status webhook error:', error);
-    res.status(500).send('Error');
+    // Always return 200 to prevent Twilio retries
+    res.status(200).send('Error processed');
   }
 });
 
@@ -324,12 +539,12 @@ router.post('/twilio/transcription', async (req: Request, res: Response): Promis
       console.log(`💬 Text: ${TranscriptionText}`);
 
       // Save transcription to database
-      const session = await prisma.callSession.findFirst({
+      const session = await req.db.callSession.findFirst({
         where: { twilioCallSid: CallSid }
       });
 
       if (session) {
-        await prisma.callSession.update({
+        await req.db.callSession.update({
           where: { id: session.id },
           data: { transcription: TranscriptionText },
         });
@@ -342,7 +557,8 @@ router.post('/twilio/transcription', async (req: Request, res: Response): Promis
     res.status(200).send('OK');
   } catch (error) {
     console.error('Transcription webhook error:', error);
-    res.status(500).send('Error');
+    // Always return 200 to prevent Twilio retries
+    res.status(200).send('Error processed');
   }
 });
 
@@ -363,17 +579,21 @@ router.post('/twilio/recording', async (req: Request, res: Response): Promise<vo
     console.log(`⏱️ Duration: ${RecordingDuration}s`);
 
     // Save recording URL to database
-    const session = await prisma.callSession.findFirst({
+    const session = await req.db.callSession.findFirst({
       where: { twilioCallSid: CallSid }
     });
 
     if (session) {
-      await prisma.callSession.update({
+      // Parse recording duration safely, avoiding NaN
+      const parsedDuration = parseInt(RecordingDuration || '0', 10);
+      const safeDuration = isNaN(parsedDuration) ? 0 : Math.max(0, parsedDuration);
+
+      await req.db.callSession.update({
         where: { id: session.id },
         data: {
           recordingUrl: RecordingUrl,
           // If duration wasn't set yet, set it from recording
-          duration: session.duration || parseInt(RecordingDuration || '0'),
+          duration: session.duration || safeDuration,
         },
       });
       console.log(`✅ Recording URL saved for session ${session.id}`);
@@ -387,7 +607,8 @@ router.post('/twilio/recording', async (req: Request, res: Response): Promise<vo
     res.status(200).send('OK');
   } catch (error) {
     console.error('Recording webhook error:', error);
-    res.status(500).send('Error');
+    // Always return 200 to prevent Twilio retries
+    res.status(200).send('Error processed');
   }
 });
 

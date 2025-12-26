@@ -27,6 +27,23 @@ router.post('/send', authenticate, async (req: Request, res: Response): Promise<
       return;
     }
 
+    // Validate E.164 phone number format
+    const e164Regex = /^\+[1-9]\d{1,14}$/;
+    if (!e164Regex.test(to)) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid TO phone number format. Use E.164 format (e.g., +12025551234)',
+      });
+      return;
+    }
+    if (!e164Regex.test(from)) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid FROM phone number format. Use E.164 format (e.g., +12025551234)',
+      });
+      return;
+    }
+
     // Verify FROM number belongs to organization
     const fromNumber = await req.db.phoneNumber.findFirst({
       where: {
@@ -199,6 +216,7 @@ router.get('/', authenticate, async (req: Request, res: Response): Promise<void>
     const messages = await req.db.message.findMany({
       where: {
         conversationId: conversationId as string,
+        organizationId, // Defense in depth - ensure messages belong to org
       },
       orderBy: {
         createdAt: 'asc',
@@ -214,7 +232,7 @@ router.get('/', authenticate, async (req: Request, res: Response): Promise<void>
         limit: Number(limit),
         offset: Number(offset),
         total: await req.db.message.count({
-          where: { conversationId: conversationId as string },
+          where: { conversationId: conversationId as string, organizationId },
         }),
       },
     });
@@ -457,22 +475,21 @@ router.post('/webhooks/twilio/sms', async (req: Request, res: Response): Promise
         where: { organizationId },
       });
 
-      if (firstUser) {
-        contact = await req.db.contact.create({
-          data: {
-            organizationId,
-            createdById: firstUser.id,
-            phoneNumber: From,
-          },
-        });
-        console.log(`✅ Auto-created contact for ${From}`);
+      if (!firstUser) {
+        console.error('❌ No users found in organization to create contact');
+        res.type('text/xml');
+        res.send('<Response></Response>');
+        return;
       }
-    }
 
-    if (!contact) {
-      console.error('❌ Could not create contact');
-      res.status(500).send('<Response></Response>');
-      return;
+      contact = await req.db.contact.create({
+        data: {
+          organizationId,
+          createdById: firstUser.id,
+          phoneNumber: From,
+        },
+      });
+      console.log(`✅ Auto-created contact for ${From}`);
     }
 
     // Get or create conversation
@@ -495,8 +512,9 @@ router.post('/webhooks/twilio/sms', async (req: Request, res: Response): Promise
 
     // Collect media URLs
     const mediaUrls: string[] = [];
-    if (NumMedia && parseInt(NumMedia) > 0) {
-      for (let i = 0; i < parseInt(NumMedia); i++) {
+    const numMedia = NumMedia ? parseInt(NumMedia, 10) : 0;
+    if (!isNaN(numMedia) && numMedia > 0) {
+      for (let i = 0; i < numMedia; i++) {
         const mediaUrl = req.body[`MediaUrl${i}`];
         if (mediaUrl) {
           mediaUrls.push(mediaUrl);
@@ -569,25 +587,39 @@ router.post('/webhooks/twilio/sms-status', async (req: Request, res: Response): 
       return;
     }
 
-    // Update message status
-    const statusMap: any = {
+    // Update message status - map Twilio status to our enum
+    type DBMessageStatus = 'QUEUED' | 'SENT' | 'DELIVERED' | 'FAILED' | 'RECEIVED';
+    const statusMap: Record<string, DBMessageStatus> = {
       queued: 'QUEUED',
       sent: 'SENT',
+      sending: 'SENT', // Message is being sent
       delivered: 'DELIVERED',
       failed: 'FAILED',
       undelivered: 'FAILED',
+      canceled: 'FAILED', // Message was canceled
+      accepted: 'QUEUED', // Twilio accepted the message
+      scheduled: 'QUEUED', // Message scheduled for delivery
+      receiving: 'RECEIVED', // Incoming message being received
+      received: 'RECEIVED', // Incoming message received
+      read: 'DELIVERED', // Message was read (for supported channels)
     };
+
+    // Get mapped status or log warning if unknown
+    const mappedStatus: DBMessageStatus = statusMap[MessageStatus];
+    if (!mappedStatus) {
+      console.error(`⚠️  Unknown Twilio message status: ${MessageStatus}. Message ID: ${MessageSid}. Marking as FAILED.`);
+    }
 
     await req.db.message.update({
       where: { id: message.id },
       data: {
-        status: statusMap[MessageStatus] || 'QUEUED',
-        errorMessage: ErrorCode ? `Error ${ErrorCode}` : undefined,
+        status: mappedStatus || 'FAILED',
+        errorMessage: ErrorCode ? `Error ${ErrorCode}${!mappedStatus ? ` (Unknown status: ${MessageStatus})` : ''}` : (!mappedStatus ? `Unknown status: ${MessageStatus}` : undefined),
         deliveredAt: MessageStatus === 'delivered' ? new Date() : undefined,
       },
     });
 
-    console.log(`✅ Message status updated: ${message.id} → ${MessageStatus}`);
+    console.log(`✅ Message status updated: ${message.id} → ${mappedStatus || 'FAILED'} (Twilio: ${MessageStatus})`);
 
     res.sendStatus(200);
   } catch (error: any) {

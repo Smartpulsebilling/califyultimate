@@ -19,9 +19,20 @@ router.get('/token', authenticate, async (req: Request, res: Response): Promise<
     const user = (req as any).user;
 
     if (!user || !user.id) {
+      console.error('❌ Token request without authentication');
       res.status(401).json({
         success: false,
         error: 'Authentication required',
+      });
+      return;
+    }
+
+    // Verify user belongs to an organization
+    if (!user.organizationId) {
+      console.error('❌ User has no organization:', user.email);
+      res.status(403).json({
+        success: false,
+        error: 'User must belong to an organization to use voice features',
       });
       return;
     }
@@ -30,9 +41,12 @@ router.get('/token', authenticate, async (req: Request, res: Response): Promise<
     const identity = `user_${user.id}_${Date.now()}`;
 
     console.log(`🔑 Generating access token for user: ${user.email} (${identity})`);
+    console.log(`🔑 User ID: ${user.id}, Org ID: ${user.organizationId}`);
 
     // Generate Twilio access token
     const token = twilioService.generateAccessToken(identity);
+
+    console.log(`✅ Access token generated successfully for ${user.email}`);
 
     res.status(200).json({
       success: true,
@@ -43,6 +57,7 @@ router.get('/token', authenticate, async (req: Request, res: Response): Promise<
     });
   } catch (error: any) {
     console.error('❌ Failed to generate access token:', error);
+    console.error('❌ Error details:', error.message, error.stack);
     res.status(500).json({
       success: false,
       error: error.message || 'Failed to generate access token',

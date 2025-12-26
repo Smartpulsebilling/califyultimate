@@ -38,6 +38,9 @@ export default function NumberMarketplace() {
   const { user, organization } = useAuth();
   const navigate = useNavigate();
 
+  // Check if user can purchase numbers (ORG_ADMIN or SUPERADMIN only)
+  const canPurchase = user?.role === 'ORG_ADMIN' || user?.role === 'SUPERADMIN';
+
   // State
   const [activeTab, setActiveTab] = useState('browse'); // 'browse' | 'my-numbers'
   const [numbers, setNumbers] = useState([]);
@@ -74,11 +77,12 @@ export default function NumberMarketplace() {
         limit: 20,
       });
       if (response.data.success) {
-        setNumbers(response.data.data.numbers);
+        setNumbers(response.data?.data?.numbers ?? []);
       }
     } catch (error) {
       console.error('Search error:', error);
       toast.error('Failed to search numbers');
+      setNumbers([]);
     } finally {
       setLoading(false);
     }
@@ -89,11 +93,12 @@ export default function NumberMarketplace() {
     try {
       const response = await numbersAPI.getMySubscriptions();
       if (response.data.success) {
-        setMySubscriptions(response.data.data.subscriptions);
+        setMySubscriptions(response.data?.data?.subscriptions ?? []);
       }
     } catch (error) {
       console.error('Load subscriptions error:', error);
       toast.error('Failed to load subscriptions');
+      setMySubscriptions([]);
     } finally {
       setLoading(false);
     }
@@ -147,9 +152,11 @@ export default function NumberMarketplace() {
 
   const formatPhoneNumber = (number) => {
     if (!number) return '';
+    // Remove spaces before formatting
+    const cleaned = number.replace(/\s/g, '');
     // Format US numbers
-    if (number.startsWith('+1') && number.length === 12) {
-      return `${number.slice(0, 2)} (${number.slice(2, 5)}) ${number.slice(5, 8)}-${number.slice(8)}`;
+    if (cleaned.startsWith('+1') && cleaned.length === 12) {
+      return `${cleaned.slice(0, 2)} (${cleaned.slice(2, 5)}) ${cleaned.slice(5, 8)}-${cleaned.slice(8)}`;
     }
     return number;
   };
@@ -206,6 +213,16 @@ export default function NumberMarketplace() {
       </div>
 
       <div className="container mx-auto px-4 py-6">
+        {/* Permission Warning for non-admins */}
+        {!canPurchase && (
+          <div className="bg-yellow-500/10 border border-yellow-500/30 rounded-xl p-4 mb-6 flex items-center space-x-3">
+            <AlertCircle className="w-5 h-5 text-yellow-400 flex-shrink-0" />
+            <p className="text-yellow-400 text-sm">
+              Only organization administrators can purchase phone numbers. Contact your admin if you need a new number.
+            </p>
+          </div>
+        )}
+
         {activeTab === 'browse' ? (
           <>
             {/* Search Filters */}
@@ -373,20 +390,26 @@ export default function NumberMarketplace() {
                       <div className="flex items-center space-x-4">
                         <div className="text-right">
                           <p className="text-xl font-bold text-primary-400">
-                            ${number.pricing?.monthly.toFixed(2)}
+                            ${(number.pricing?.monthly || 0).toFixed(2)}
                           </p>
                           <p className="text-xs text-gray-400">per month</p>
                         </div>
-                        <button
-                          onClick={() => {
-                            setSelectedNumber(number);
-                            setShowPurchaseModal(true);
-                          }}
-                          className="flex items-center space-x-2 px-4 py-2 bg-green-600 hover:bg-green-700 rounded-lg font-medium transition-colors"
-                        >
-                          <ShoppingCart className="w-4 h-4" />
-                          <span>Buy</span>
-                        </button>
+                        {canPurchase ? (
+                          <button
+                            onClick={() => {
+                              setSelectedNumber(number);
+                              setShowPurchaseModal(true);
+                            }}
+                            className="flex items-center space-x-2 px-4 py-2 bg-green-600 hover:bg-green-700 rounded-lg font-medium transition-colors"
+                          >
+                            <ShoppingCart className="w-4 h-4" />
+                            <span>Buy</span>
+                          </button>
+                        ) : (
+                          <span className="text-xs text-gray-500 max-w-24 text-center">
+                            Admin required
+                          </span>
+                        )}
                       </div>
                     </div>
                   ))}
@@ -563,7 +586,7 @@ export default function NumberMarketplace() {
                 <div className="flex justify-between">
                   <span className="text-gray-400">Monthly Price</span>
                   <span className="font-bold text-primary-400">
-                    ${selectedNumber.pricing?.monthly.toFixed(2)}/mo
+                    ${(selectedNumber.pricing?.monthly || 0).toFixed(2)}/mo
                   </span>
                 </div>
                 <div className="flex justify-between text-sm">
@@ -620,7 +643,7 @@ export default function NumberMarketplace() {
               </div>
 
               <p className="text-xs text-gray-500 text-center mt-4">
-                You'll be charged ${selectedNumber.pricing?.monthly.toFixed(2)} immediately
+                You'll be charged ${(selectedNumber.pricing?.monthly || 0).toFixed(2)} immediately
                 and on the same day each month.
               </p>
             </div>

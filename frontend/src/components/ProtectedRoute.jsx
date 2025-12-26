@@ -3,11 +3,12 @@
  * Restricts access to authenticated users
  */
 
-import { Navigate } from 'react-router-dom';
+import { Navigate, useNavigate } from 'react-router-dom';
 import { useAuth } from '../context/AuthContext';
 
 export default function ProtectedRoute({ children, requireRole }) {
   const { isAuthenticated, loading, user } = useAuth();
+  const navigate = useNavigate();
 
   if (loading) {
     return (
@@ -29,16 +30,16 @@ export default function ProtectedRoute({ children, requireRole }) {
     return (
       <div className="min-h-screen bg-dark-primary flex items-center justify-center p-4">
         <div className="bg-dark-card border border-red-500/20 rounded-xl p-8 max-w-md text-center">
-          <div className="text-red-500 text-6xl mb-4">=«</div>
+          <div className="text-red-500 text-6xl mb-4">â›”</div>
           <h1 className="text-2xl font-display text-white mb-2">Access Denied</h1>
           <p className="text-gray-400 mb-6">
             You don't have permission to access this area.
           </p>
           <button
-            onClick={() => window.history.back()}
+            onClick={() => navigate('/dashboard')}
             className="px-6 py-3 bg-gradient-primary text-white rounded-lg font-medium hover:shadow-glow transition-all"
           >
-            Go Back
+            Go to Dashboard
           </button>
         </div>
       </div>

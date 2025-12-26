@@ -93,6 +93,10 @@ router.get('/organizations', async (req: Request, res: Response): Promise<void> 
   try {
     const { status, plan, limit = '50', offset = '0', search } = req.query;
 
+    // Safely parse pagination params with bounds
+    const parsedLimit = Math.min(Math.max(1, parseInt(limit as string) || 50), 100);
+    const parsedOffset = Math.max(0, parseInt(offset as string) || 0);
+
     const where: any = {};
     if (status) where.status = status;
     if (search) {
@@ -115,8 +119,8 @@ router.get('/organizations', async (req: Request, res: Response): Promise<void> 
         },
       },
       orderBy: { createdAt: 'desc' },
-      take: parseInt(limit as string),
-      skip: parseInt(offset as string),
+      take: parsedLimit,
+      skip: parsedOffset,
     });
 
     const total = await req.db.organization.count({ where });
@@ -417,7 +421,10 @@ router.get('/revenue', async (req: Request, res: Response): Promise<void> => {
     });
 
     const mrr = activeSubscriptions.reduce(
-      (sum, sub) => sum + parseFloat(sub.pricePerMonth.toString()),
+      (sum, sub) => {
+        const price = sub.pricePerMonth ? parseFloat(sub.pricePerMonth.toString()) : 0;
+        return sum + (isNaN(price) ? 0 : price);
+      },
       0
     );
 

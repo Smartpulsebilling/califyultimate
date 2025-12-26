@@ -103,6 +103,18 @@ export default function DialerPage() {
     init();
   }, []);
 
+  // Cleanup intervals on unmount
+  useEffect(() => {
+    return () => {
+      if (currentCall?.durationIntervalId) {
+        clearInterval(currentCall.durationIntervalId);
+      }
+      if (currentCall?.statusIntervalId) {
+        clearInterval(currentCall.statusIntervalId);
+      }
+    };
+  }, [currentCall]);
+
   const loadPhoneNumbers = async () => {
     try {
       const response = await numbersAPI.getNumbers();

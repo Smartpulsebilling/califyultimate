@@ -65,8 +65,8 @@ if (process.env.NODE_ENV === 'development') {
 // Rate limiting (disabled in development to avoid 429 errors)
 if (process.env.NODE_ENV === 'production') {
   const limiter = rateLimit({
-    windowMs: parseInt(process.env.RATE_LIMIT_WINDOW_MS || '60000'), // 1 minute
-    max: parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || '200'), // 200 requests per minute
+    windowMs: Math.max(1000, parseInt(process.env.RATE_LIMIT_WINDOW_MS || '60000') || 60000), // 1 minute
+    max: Math.max(1, parseInt(process.env.RATE_LIMIT_MAX_REQUESTS || '200') || 200), // 200 requests per minute
     message: 'Too many requests from this IP, please try again later.',
     standardHeaders: true,
     legacyHeaders: false,
@@ -137,7 +137,7 @@ app.use((err: Error, _req: Request, res: Response, _next: any) => {
 // START SERVER
 // ============================================
 
-const server = app.listen(PORT, () => {
+const server = app.listen(PORT, async () => {
   console.log('');
   console.log('TPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPPW');
   console.log('Q                                                        Q');
@@ -151,6 +151,41 @@ const server = app.listen(PORT, () => {
   console.log(` API URL: http://localhost:${PORT}`);
   console.log(` Health check: http://localhost:${PORT}/health`);
   console.log('');
+
+  // Validate webhook URL accessibility on startup
+  const webhookUrl = process.env.TWILIO_WEBHOOK_URL;
+  if (webhookUrl) {
+    console.log('🔍 Validating Twilio webhook URL accessibility...');
+    try {
+      // Extract base URL and add health endpoint
+      const healthUrl = webhookUrl.replace(/\/twilio\/?$/, '') + '/health';
+      const controller = new AbortController();
+      const timeoutId = setTimeout(() => controller.abort(), 5000);
+
+      const response = await fetch(healthUrl, {
+        method: 'GET',
+        signal: controller.signal,
+      });
+      clearTimeout(timeoutId);
+
+      if (response.ok) {
+        console.log(`✅ Webhook URL is accessible: ${webhookUrl}`);
+      } else {
+        console.warn(`⚠️  Webhook URL returned ${response.status}: ${webhookUrl}`);
+        console.warn('⚠️  Twilio may not be able to reach your webhooks. Check configuration.');
+      }
+    } catch (error: any) {
+      if (error.name === 'AbortError') {
+        console.warn(`⚠️  Webhook URL validation timed out: ${webhookUrl}`);
+      } else {
+        console.warn(`⚠️  Cannot reach webhook URL: ${webhookUrl}`);
+        console.warn(`⚠️  Error: ${error.message}`);
+      }
+      console.warn('⚠️  Twilio calls may fail. Ensure your webhook URL is publicly accessible.');
+    }
+  } else {
+    console.warn('⚠️  TWILIO_WEBHOOK_URL not set - Twilio webhooks will not work!');
+  }
 });
 
 // Graceful shutdown

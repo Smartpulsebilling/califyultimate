@@ -14,6 +14,11 @@ import DialerPage from './pages/DialerPage';
 import MessagingPage from './pages/MessagingPage';
 import CampaignPage from './pages/CampaignPage';
 import NumberMarketplace from './pages/NumberMarketplace';
+import TeamManagement from './pages/TeamManagement';
+import SettingsPage from './pages/SettingsPage';
+import BillingPage from './pages/BillingPage';
+import CallLogsPage from './pages/CallLogsPage';
+import SuperAdminDashboard from './pages/SuperAdminDashboard';
 import { Toaster } from 'react-hot-toast';
 
 function App() {
@@ -80,18 +85,7 @@ function App() {
             path="/team"
             element={
               <ProtectedRoute requireRole="ORG_ADMIN">
-                <div className="min-h-screen bg-dark-primary text-white flex items-center justify-center">
-                  <div className="text-center">
-                    <h1 className="text-4xl font-display font-bold mb-4">Team Management</h1>
-                    <p className="text-gray-400 mb-6">Manage your team members...</p>
-                    <button
-                      onClick={() => window.history.back()}
-                      className="px-6 py-3 bg-gradient-primary rounded-lg"
-                    >
-                      Go Back
-                    </button>
-                  </div>
-                </div>
+                <TeamManagement />
               </ProtectedRoute>
             }
           />
@@ -100,18 +94,7 @@ function App() {
             path="/settings"
             element={
               <ProtectedRoute>
-                <div className="min-h-screen bg-dark-primary text-white flex items-center justify-center">
-                  <div className="text-center">
-                    <h1 className="text-4xl font-display font-bold mb-4">Settings</h1>
-                    <p className="text-gray-400 mb-6">Manage your account settings...</p>
-                    <button
-                      onClick={() => window.history.back()}
-                      className="px-6 py-3 bg-gradient-primary rounded-lg"
-                    >
-                      Go Back
-                    </button>
-                  </div>
-                </div>
+                <SettingsPage />
               </ProtectedRoute>
             }
           />
@@ -120,18 +103,27 @@ function App() {
             path="/billing"
             element={
               <ProtectedRoute requireRole="ORG_ADMIN">
-                <div className="min-h-screen bg-dark-primary text-white flex items-center justify-center">
-                  <div className="text-center">
-                    <h1 className="text-4xl font-display font-bold mb-4">Billing & Subscription</h1>
-                    <p className="text-gray-400 mb-6">Manage your subscription and payments...</p>
-                    <button
-                      onClick={() => window.history.back()}
-                      className="px-6 py-3 bg-gradient-primary rounded-lg"
-                    >
-                      Go Back
-                    </button>
-                  </div>
-                </div>
+                <BillingPage />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* Call Logs */}
+          <Route
+            path="/call-logs"
+            element={
+              <ProtectedRoute>
+                <CallLogsPage />
+              </ProtectedRoute>
+            }
+          />
+
+          {/* SuperAdmin Dashboard */}
+          <Route
+            path="/superadmin"
+            element={
+              <ProtectedRoute requireRole="SUPERADMIN">
+                <SuperAdminDashboard />
               </ProtectedRoute>
             }
           />

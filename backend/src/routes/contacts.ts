@@ -5,6 +5,7 @@
 
 import { Router, Request, Response } from 'express';
 import { authenticate } from '../middleware/auth';
+import { sanitizeString, isValidEmail, isValidE164PhoneNumber, formatToE164 } from '../utils/validation';
 
 const router = Router();
 
@@ -203,11 +204,38 @@ router.post('/', authenticate, async (req: Request, res: Response): Promise<void
       return;
     }
 
+    // Validate and format phone number
+    let validatedPhone = phoneNumber;
+    if (!isValidE164PhoneNumber(phoneNumber)) {
+      validatedPhone = formatToE164(phoneNumber);
+      if (!isValidE164PhoneNumber(validatedPhone)) {
+        res.status(400).json({
+          success: false,
+          message: 'Invalid phone number format. Use E.164 format (e.g., +12025551234)',
+        });
+        return;
+      }
+    }
+
+    // Validate email if provided
+    if (email && !isValidEmail(email)) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid email format',
+      });
+      return;
+    }
+
+    // Sanitize string inputs to prevent XSS
+    const sanitizedName = name ? sanitizeString(name) : null;
+    const sanitizedEmail = email ? sanitizeString(email) : null;
+    const sanitizedNotes = notes ? sanitizeString(notes) : null;
+
     // Check if contact already exists
     const existing = await req.db.contact.findFirst({
       where: {
         organizationId,
-        phoneNumber,
+        phoneNumber: validatedPhone,
       },
     });
 
@@ -224,11 +252,11 @@ router.post('/', authenticate, async (req: Request, res: Response): Promise<void
       data: {
         organizationId,
         createdById: userId,
-        phoneNumber,
-        name,
-        email,
+        phoneNumber: validatedPhone,
+        name: sanitizedName,
+        email: sanitizedEmail,
         avatar,
-        notes,
+        notes: sanitizedNotes,
         tags: tags || [],
       },
     });
@@ -259,6 +287,20 @@ router.put('/:id', authenticate, async (req: Request, res: Response): Promise<vo
     const { id } = req.params;
     const { name, email, avatar, notes, tags } = req.body;
 
+    // Validate email if provided
+    if (email && !isValidEmail(email)) {
+      res.status(400).json({
+        success: false,
+        message: 'Invalid email format',
+      });
+      return;
+    }
+
+    // Sanitize string inputs to prevent XSS
+    const sanitizedName = name ? sanitizeString(name) : undefined;
+    const sanitizedEmail = email ? sanitizeString(email) : undefined;
+    const sanitizedNotes = notes ? sanitizeString(notes) : undefined;
+
     // Verify contact exists and belongs to organization
     const existing = await req.db.contact.findFirst({
       where: {
@@ -278,10 +320,10 @@ router.put('/:id', authenticate, async (req: Request, res: Response): Promise<vo
     const contact = await req.db.contact.update({
       where: { id },
       data: {
-        name,
-        email,
-        avatar,
-        notes,
+        name: sanitizedName !== undefined ? sanitizedName : existing.name,
+        email: sanitizedEmail !== undefined ? sanitizedEmail : existing.email,
+        avatar: avatar !== undefined ? avatar : existing.avatar,
+        notes: sanitizedNotes !== undefined ? sanitizedNotes : existing.notes,
         tags: tags !== undefined ? tags : existing.tags,
       },
     });

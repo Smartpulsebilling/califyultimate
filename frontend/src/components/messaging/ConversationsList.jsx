@@ -32,7 +32,7 @@ const ConversationsList = ({
         response = await conversationsAPI.getAll({ limit: 50 });
       }
 
-      setConversations(response.data.data || []);
+      setConversations(response.data?.data || []);
     } catch (err) {
       console.error('Failed to load conversations:', err);
       setError('Failed to load conversations');

@@ -20,6 +20,27 @@ if (!accountSid || !authToken || !twilioPhoneNumber) {
   console.log('✅ Twilio credentials configured');
   console.log('📞 Twilio FROM number:', twilioPhoneNumber);
   console.log('🌐 Webhook URL:', webhookUrl || 'NOT SET (using relative paths)');
+
+  // Validate TwiML App SID
+  const twimlAppSid = process.env.TWILIO_TWIML_APP_SID;
+  if (!twimlAppSid) {
+    console.warn('⚠️  TWILIO_TWIML_APP_SID not set - Voice SDK browser calls will NOT work!');
+    console.warn('⚠️  Create a TwiML App at: https://console.twilio.com/us1/develop/voice/manage/twiml-apps');
+  } else {
+    console.log('✅ TwiML App SID:', twimlAppSid);
+  }
+
+  // Warn if webhook URL looks like localhost
+  if (webhookUrl && (webhookUrl.includes('localhost') || webhookUrl.includes('127.0.0.1'))) {
+    console.warn('⚠️  TWILIO_WEBHOOK_URL points to localhost - Twilio cannot reach this!');
+    console.warn('⚠️  Use ngrok or a public URL for webhooks to work.');
+  }
+
+  // Warn if webhook URL uses unreliable tunneling services
+  if (webhookUrl && (webhookUrl.includes('loca.lt') || webhookUrl.includes('localtunnel'))) {
+    console.warn('⚠️  TWILIO_WEBHOOK_URL uses localtunnel which is unreliable.');
+    console.warn('⚠️  Consider using ngrok or deploying to a real server.');
+  }
 }
 
 const client = accountSid && authToken ? twilio(accountSid, authToken) : null;
@@ -307,20 +328,43 @@ class TwilioService {
       throw new Error('Twilio credentials not configured');
     }
 
+    const twimlAppSid = process.env.TWILIO_TWIML_APP_SID;
+    if (!twimlAppSid) {
+      throw new Error('TWILIO_TWIML_APP_SID not configured. Create a TwiML App at https://console.twilio.com/us1/develop/voice/manage/twiml-apps');
+    }
+
     const { jwt } = twilio;
     const { VoiceGrant } = jwt.AccessToken;
+
+    // Use API Key/Secret if available, otherwise fall back to Account SID/Auth Token
+    const apiKey = process.env.TWILIO_API_KEY || accountSid;
+    const apiSecret = process.env.TWILIO_API_SECRET || authToken;
+
+    console.log('🔑 Generating access token with:');
+    console.log('   Account SID:', accountSid);
+    console.log('   Using API Key:', !!process.env.TWILIO_API_KEY);
+    console.log('   API Key:', apiKey);
+    console.log('   API Secret length:', apiSecret?.length || 0);
+    console.log('   TwiML App SID:', twimlAppSid);
+    console.log('   Identity:', identity);
+
+    // Validate API Key format if using custom key
+    if (process.env.TWILIO_API_KEY && !process.env.TWILIO_API_KEY.startsWith('SK')) {
+      console.error('⚠️  TWILIO_API_KEY does not start with SK - this is likely invalid!');
+      console.error('⚠️  Expected format: SKxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx');
+    }
 
     // Create an access token
     const token = new jwt.AccessToken(
       accountSid,
-      process.env.TWILIO_API_KEY || accountSid,
-      process.env.TWILIO_API_SECRET || authToken,
-      { identity }
+      apiKey,
+      apiSecret,
+      { identity, ttl: 3600 } // 1 hour expiration
     );
 
     // Create a Voice grant for this token
     const voiceGrant = new VoiceGrant({
-      outgoingApplicationSid: process.env.TWILIO_TWIML_APP_SID,
+      outgoingApplicationSid: twimlAppSid,
       incomingAllow: true,
     });
 

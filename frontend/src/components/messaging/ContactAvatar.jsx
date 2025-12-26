@@ -18,14 +18,16 @@ const ContactAvatar = ({ contact, size = 'md', className = '' }) => {
 
     if (contact.name) {
       const parts = contact.name.trim().split(' ');
-      if (parts.length >= 2) {
+      if (parts.length >= 2 && parts[0].length > 0 && parts[1].length > 0) {
         return (parts[0][0] + parts[1][0]).toUpperCase();
       }
-      return parts[0].substring(0, 2).toUpperCase();
+      if (parts.length > 0 && parts[0].length > 0) {
+        return parts[0].substring(0, Math.min(2, parts[0].length)).toUpperCase();
+      }
     }
 
     // Use last 2 digits of phone number
-    if (contact.phoneNumber) {
+    if (contact.phoneNumber && contact.phoneNumber.length >= 2) {
       return contact.phoneNumber.slice(-2);
     }
 

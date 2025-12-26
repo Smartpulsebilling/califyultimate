@@ -106,6 +106,26 @@ export default function OrgDashboard() {
               >
                 Team
               </button>
+              <button
+                onClick={() => navigate('/call-logs')}
+                className="px-4 py-2 hover:bg-dark-elevated rounded-lg text-gray-400 hover:text-white transition-all"
+              >
+                Call Logs
+              </button>
+              <button
+                onClick={() => navigate('/billing')}
+                className="px-4 py-2 hover:bg-dark-elevated rounded-lg text-gray-400 hover:text-white transition-all"
+              >
+                Billing
+              </button>
+              {user?.role === 'SUPERADMIN' && (
+                <button
+                  onClick={() => navigate('/superadmin')}
+                  className="px-4 py-2 bg-yellow-600/20 hover:bg-yellow-600/30 rounded-lg text-yellow-400 transition-all"
+                >
+                  SuperAdmin
+                </button>
+              )}
             </div>
           </div>
 
@@ -128,7 +148,7 @@ export default function OrgDashboard() {
                 <p className="text-xs text-gray-400">{organization?.name}</p>
               </div>
               <div className="w-10 h-10 bg-gradient-primary rounded-full flex items-center justify-center font-bold">
-                {user?.firstName?.[0]}{user?.lastName?.[0]}
+                {user?.firstName?.[0] ?? ''}{user?.lastName?.[0] ?? ''}
               </div>
             </div>
           </div>
@@ -140,7 +160,7 @@ export default function OrgDashboard() {
         {/* Welcome Section */}
         <div className="mb-8">
           <h1 className="text-3xl font-display font-bold mb-2">
-            Welcome back, {user?.firstName}! =K
+            Welcome back, {user?.firstName}!
           </h1>
           <p className="text-gray-400">
             Here's what's happening with your calling operations today.
@@ -157,7 +177,7 @@ export default function OrgDashboard() {
                 </h3>
                 <p className="text-white/80 text-sm">
                   {subscription.usedCallMinutes} / {subscription.maxCallMinutes} minutes used
-                  {' " '}
+                  {' | '}
                   {subscription.usedAICalls} / {subscription.maxAICalls} AI calls used
                 </p>
               </div>
@@ -222,7 +242,11 @@ export default function OrgDashboard() {
               </div>
               <span className="text-xs text-green-400">+3.1%</span>
             </div>
-            <h3 className="text-2xl font-bold mb-1">78.5%</h3>
+            <h3 className="text-2xl font-bold mb-1">
+              {dashboard?.recentCalls?.length > 0
+                ? `${((dashboard.recentCalls.filter(c => c.status === 'COMPLETED').length / dashboard.recentCalls.length) * 100).toFixed(1)}%`
+                : '0%'}
+            </h3>
             <p className="text-sm text-gray-400">Success Rate</p>
           </div>
         </div>
@@ -351,7 +375,7 @@ export default function OrgDashboard() {
               <div className="flex items-center justify-between p-4 bg-dark-elevated rounded-lg">
                 <div className="flex items-center space-x-3">
                   <div className="w-10 h-10 bg-gradient-primary rounded-full flex items-center justify-center font-bold">
-                    {user?.firstName?.[0]}{user?.lastName?.[0]}
+                    {user?.firstName?.[0] ?? ''}{user?.lastName?.[0] ?? ''}
                   </div>
                   <div>
                     <p className="font-medium">{user?.firstName} {user?.lastName}</p>
