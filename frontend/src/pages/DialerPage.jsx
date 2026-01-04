@@ -60,6 +60,7 @@ export default function DialerPage() {
   const activeOscillatorsRef = useRef([]); // Track active oscillators for cleanup
   const ringbackIntervalRef = useRef(null); // Track ringback tone interval
   const ringbackOscillatorsRef = useRef(null); // Track ringback oscillators for cleanup
+  const callInProgressRef = useRef(false); // Prevent double-click on call button
 
   // State for device initialization errors
   const [deviceError, setDeviceError] = useState(null);
@@ -88,7 +89,30 @@ export default function DialerPage() {
           twilioDevice.on('error', (error) => {
             console.error('Twilio Device error:', error);
             setDeviceError(error.message || 'Device error occurred');
+
+            // Handle token expiration - re-initialize device
+            if (error.code === 20104) {
+              console.log('🔄 Token expired, re-initializing device...');
+              deviceInitialized.current = false;
+              initTwilioDevice();
+              return;
+            }
+
             toast.error(`Phone error: ${error.message || 'Unknown error'}`);
+          });
+
+          // Handle token about to expire - refresh proactively
+          twilioDevice.on('tokenWillExpire', async () => {
+            console.log('🔄 Token expiring soon, refreshing...');
+            try {
+              const refreshResponse = await voiceAPI.getToken();
+              if (refreshResponse.data.success) {
+                twilioDevice.updateToken(refreshResponse.data.data.token);
+                console.log('✅ Token refreshed successfully');
+              }
+            } catch (refreshError) {
+              console.error('Failed to refresh token:', refreshError);
+            }
           });
 
           await twilioDevice.register();
@@ -307,13 +331,30 @@ export default function DialerPage() {
   };
 
   // Get or create shared AudioContext (prevents resource leak)
-  const getAudioContext = () => {
+  const getAudioContext = async () => {
     if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
       audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)();
     }
-    // Resume if suspended (browser autoplay policy)
+    // Resume if suspended (browser autoplay policy) - MUST await this
     if (audioContextRef.current.state === 'suspended') {
-      audioContextRef.current.resume();
+      try {
+        await audioContextRef.current.resume();
+        console.log('🔊 AudioContext resumed');
+      } catch (e) {
+        console.error('Failed to resume AudioContext:', e);
+      }
+    }
+    return audioContextRef.current;
+  };
+
+  // Sync version for immediate use (attempts resume but doesn't wait)
+  const getAudioContextSync = () => {
+    if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
+      audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    // Attempt resume but don't block
+    if (audioContextRef.current.state === 'suspended') {
+      audioContextRef.current.resume().catch(() => {});
     }
     return audioContextRef.current;
   };
@@ -321,7 +362,7 @@ export default function DialerPage() {
   // DTMF tone playback for local audio feedback
   const playDTMFTone = (digit) => {
     try {
-      const audioContext = getAudioContext();
+      const audioContext = getAudioContextSync();
       const frequencies = {
         '1': [697, 1209], '2': [697, 1336], '3': [697, 1477],
         '4': [770, 1209], '5': [770, 1336], '6': [770, 1477],
@@ -365,46 +406,72 @@ export default function DialerPage() {
   };
 
   // Ringback tone for outgoing calls (US standard: 440Hz + 480Hz, 2s on, 4s off)
-  const startRingbackTone = () => {
+  const startRingbackTone = async () => {
     if (ringbackIntervalRef.current) return; // Already playing
 
-    const audioContext = getAudioContext();
+    try {
+      // CRITICAL: Await AudioContext resume to ensure audio can play
+      const audioContext = await getAudioContext();
 
-    const playRingCycle = () => {
-      // US ringback: 440Hz + 480Hz dual tone
-      const osc1 = audioContext.createOscillator();
-      const osc2 = audioContext.createOscillator();
-      const gainNode = audioContext.createGain();
+      console.log('🔊 Starting ringback tone, AudioContext state:', audioContext.state);
 
-      osc1.frequency.value = 440;
-      osc2.frequency.value = 480;
-      gainNode.gain.value = 0.1; // Keep volume reasonable
-
-      osc1.connect(gainNode);
-      osc2.connect(gainNode);
-      gainNode.connect(audioContext.destination);
-
-      osc1.start();
-      osc2.start();
-
-      ringbackOscillatorsRef.current = { osc1, osc2, gainNode };
-
-      // Stop after 2 seconds (ring duration)
-      setTimeout(() => {
-        try {
-          osc1.stop(); osc2.stop();
-          osc1.disconnect(); osc2.disconnect();
-          gainNode.disconnect();
-        } catch (e) {
-          // Oscillator may already be stopped
+      const playRingCycle = () => {
+        // Check if we should still be playing
+        if (!ringbackIntervalRef.current && ringbackOscillatorsRef.current === null) {
+          // Interval was cleared, don't play
+          return;
         }
-        ringbackOscillatorsRef.current = null;
-      }, 2000);
-    };
 
-    // Play immediately, then repeat every 6 seconds (2s on, 4s off)
-    playRingCycle();
-    ringbackIntervalRef.current = setInterval(playRingCycle, 6000);
+        try {
+          // US ringback: 440Hz + 480Hz dual tone
+          const osc1 = audioContext.createOscillator();
+          const osc2 = audioContext.createOscillator();
+          const gainNode = audioContext.createGain();
+
+          osc1.frequency.value = 440;
+          osc2.frequency.value = 480;
+          gainNode.gain.value = 0.15; // Slightly louder for better audibility
+
+          osc1.connect(gainNode);
+          osc2.connect(gainNode);
+          gainNode.connect(audioContext.destination);
+
+          osc1.start();
+          osc2.start();
+
+          ringbackOscillatorsRef.current = { osc1, osc2, gainNode };
+          console.log('🔔 Ringback cycle playing');
+
+          // Stop after 2 seconds (ring duration)
+          setTimeout(() => {
+            try {
+              osc1.stop(); osc2.stop();
+              osc1.disconnect(); osc2.disconnect();
+              gainNode.disconnect();
+            } catch (e) {
+              // Oscillator may already be stopped
+            }
+            // Only clear if this was the current oscillator set
+            if (ringbackOscillatorsRef.current?.osc1 === osc1) {
+              ringbackOscillatorsRef.current = null;
+            }
+          }, 2000);
+        } catch (oscError) {
+          console.error('Failed to create ringback oscillators:', oscError);
+        }
+      };
+
+      // Mark as active before first play
+      ringbackIntervalRef.current = 'starting'; // Temporary marker
+
+      // Play immediately
+      playRingCycle();
+
+      // Then repeat every 6 seconds (2s on, 4s off)
+      ringbackIntervalRef.current = setInterval(playRingCycle, 6000);
+    } catch (error) {
+      console.error('Failed to start ringback tone:', error);
+    }
   };
 
   const stopRingbackTone = () => {
@@ -464,6 +531,29 @@ export default function DialerPage() {
     if (cleanNumber.length < 10) {
       toast.error('Please enter a valid phone number');
       return;
+    }
+
+    // CRITICAL: Prevent double-click / multiple call attempts
+    if (callInProgressRef.current) {
+      console.log('⚠️ Call already in progress, ignoring duplicate click');
+      return;
+    }
+
+    // Check if there's already an active connection
+    if (connectionRef.current) {
+      console.log('⚠️ Active connection exists, ignoring');
+      toast.error('A call is already active');
+      return;
+    }
+
+    // Lock immediately to prevent double-clicks
+    callInProgressRef.current = true;
+
+    // Pre-initialize AudioContext on user interaction (fixes autoplay policy)
+    try {
+      await getAudioContext();
+    } catch (e) {
+      console.log('AudioContext pre-init:', e);
     }
 
     // Prevent duplicate calls - clear any existing intervals first (race condition fix)
@@ -534,6 +624,7 @@ export default function DialerPage() {
               cleanupIntervals();
               // Clean up connection ref
               connectionRef.current = null;
+              callInProgressRef.current = false; // Reset call lock
               setActiveConnection(null);
               setCalling(false);
               setCurrentCall(null);
@@ -548,6 +639,7 @@ export default function DialerPage() {
               // Clean up intervals and connection
               cleanupIntervals();
               connectionRef.current = null;
+              callInProgressRef.current = false; // Reset call lock
               setActiveConnection(null);
               setCalling(false);
               setCurrentCall(null);
@@ -555,6 +647,7 @@ export default function DialerPage() {
           } catch (err) {
             console.error('Failed to connect device:', err);
             toast.error(`Failed to connect: ${err.message}`);
+            callInProgressRef.current = false; // Reset call lock
             setCalling(false);
           }
         }
@@ -573,7 +666,7 @@ export default function DialerPage() {
           setCurrentCall(prev => prev ? { ...prev, duration } : null);
         }, 1000);
 
-        // Status polling - store in ref for cleanup
+        // Status polling - store in ref for cleanup (5s interval to avoid rate limiting)
         statusIntervalRef.current = setInterval(async () => {
           try {
             const statusRes = await sessionsAPI.getSession(callSession.id);
@@ -591,6 +684,7 @@ export default function DialerPage() {
                   clearInterval(statusIntervalRef.current);
                   statusIntervalRef.current = null;
                 }
+                callInProgressRef.current = false; // Reset call lock
                 setCalling(false);
                 // Disconnect if still connected
                 if (connectionRef.current) {
@@ -600,14 +694,16 @@ export default function DialerPage() {
             }
           } catch (err) {
             console.error('Status poll error:', err);
+            // On rate limit error (429), don't spam - the interval will retry
           }
-        }, 3000);
+        }, 5000);
 
         toast.success('Call initiated');
       }
     } catch (error) {
       console.error('Call error:', error);
       toast.error(error.response?.data?.error || 'Failed to make call');
+      callInProgressRef.current = false; // Reset call lock
       setCalling(false);
     }
   };
@@ -652,6 +748,7 @@ export default function DialerPage() {
 
     setCurrentCall(null);
     setCalling(false);
+    callInProgressRef.current = false; // Reset call lock
     setPhoneNumber('');
     setDtmfDigits(''); // Clear DTMF digits when call ends
     setShowInCallKeypad(false); // Hide keypad when call ends
