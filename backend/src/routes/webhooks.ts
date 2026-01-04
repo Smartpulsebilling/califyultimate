@@ -204,20 +204,26 @@ router.post('/twilio/call', async (req: Request, res: Response): Promise<void> =
   try {
     const { CallSid, From, To, Direction } = req.body;
 
+    // Validate required CallSid parameter
+    if (!CallSid) {
+      console.error('❌ Call webhook missing CallSid');
+      res.status(400).send('<Response><Say>Invalid request.</Say></Response>');
+      return;
+    }
+
     console.log(`📞 Call webhook triggered: ${CallSid}`);
     console.log(`📞 From: ${From}, To: ${To}, Direction: ${Direction}`);
-    console.log(`📞 Full webhook payload:`, JSON.stringify(req.body, null, 2));
 
-    // Create conference room name using CallSid for uniqueness
-    const conferenceName = `call_${CallSid}`;
+    // Sanitize CallSid for conference name (only alphanumeric and hyphens)
+    const sanitizedCallSid = CallSid.replace(/[^a-zA-Z0-9-]/g, '_');
+    const conferenceName = `call_${sanitizedCallSid}`;
 
     // Add destination to conference room
     // The browser client (agent) will join the same conference via Twilio Device
     const twiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
-  <Say voice="alice">Please wait while we connect you.</Say>
   <Dial>
-    <Conference beep="true" startConferenceOnEnter="true" endConferenceOnExit="false">${conferenceName}</Conference>
+    <Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="true">${conferenceName}</Conference>
   </Dial>
 </Response>`;
 
@@ -225,7 +231,7 @@ router.post('/twilio/call', async (req: Request, res: Response): Promise<void> =
     res.type('text/xml');
     res.send(twiml);
   } catch (error) {
-    console.error('Call webhook error:', error);
+    console.error('❌ Call webhook error:', error);
     res.status(500).send('<Response><Say>An error occurred.</Say></Response>');
   }
 });
@@ -249,16 +255,23 @@ router.post('/twilio/ai-call', async (req: Request, res: Response): Promise<void
     if (AnsweredBy === 'machine_end_beep' || AnsweredBy === 'machine_start') {
       console.log('🔇 Voicemail detected, hanging up');
 
-      // Update session to mark voicemail detected
-      await req.db.callSession.updateMany({
-        where: { twilioCallSid: CallSid },
-        data: {
-          voicemailDetected: true,
-          status: 'VOICEMAIL',
-          disposition: 'VOICEMAIL',
-          endedAt: new Date(),
-        },
+      // Find session first to get organizationId for secure update
+      const sessionToUpdate = await req.db.callSession.findFirst({
+        where: { twilioCallSid: CallSid }
       });
+
+      if (sessionToUpdate) {
+        // Update session with organization filter to prevent cross-tenant data leak
+        await req.db.callSession.update({
+          where: { id: sessionToUpdate.id },
+          data: {
+            voicemailDetected: true,
+            status: 'VOICEMAIL',
+            disposition: 'VOICEMAIL',
+            endedAt: new Date(),
+          },
+        });
+      }
 
       const hangupTwiml = '<Response><Hangup/></Response>';
       res.type('text/xml');

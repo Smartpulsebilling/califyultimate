@@ -149,6 +149,12 @@ const MessagingPage = () => {
     initTwilioDevice();
 
     return () => {
+      // Stop polling on unmount
+      if (pollingRef.current) {
+        clearInterval(pollingRef.current);
+        pollingRef.current = null;
+      }
+      // Destroy Twilio device
       if (deviceRef.current) {
         deviceRef.current.destroy();
         deviceRef.current = null;

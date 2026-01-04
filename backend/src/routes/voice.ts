@@ -69,27 +69,36 @@ router.get('/token', authenticate, async (req: Request, res: Response): Promise<
  * POST /api/voice/connect
  * Handle browser client connection to conference
  * This is called when device.connect() is invoked from the browser
+ * NOTE: No authentication middleware - Twilio Device SDK cannot send JWT tokens
  */
-router.post('/connect', authenticate, async (req: Request, res: Response): Promise<void> => {
+router.post('/connect', async (req: Request, res: Response): Promise<void> => {
   try {
-    const { conferenceName } = req.body;
+    // Twilio Device SDK sends params directly in body, not nested
+    const conferenceName = req.body.conferenceName;
+    const { To, From, CallSid } = req.body;
 
-    console.log(`🎙️  Browser connecting to conference: ${conferenceName}`);
+    console.log(`🎙️  Browser connect request received`);
+    console.log(`📞 Conference: ${conferenceName}, To: ${To}, From: ${From}, CallSid: ${CallSid}`);
 
-    if (!conferenceName) {
+    // Validate conference name
+    if (!conferenceName || typeof conferenceName !== 'string') {
+      console.error('❌ Invalid or missing conference name');
       res.status(400).send('<Response><Say>Conference name is required.</Say></Response>');
       return;
     }
+
+    // Sanitize conference name (only alphanumeric, hyphens, underscores)
+    const sanitizedConferenceName = conferenceName.replace(/[^a-zA-Z0-9-_]/g, '_');
 
     // Return TwiML to connect browser to the conference
     const twiml = `<?xml version="1.0" encoding="UTF-8"?>
 <Response>
   <Dial>
-    <Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="true">${conferenceName}</Conference>
+    <Conference beep="false" startConferenceOnEnter="true" endConferenceOnExit="true">${sanitizedConferenceName}</Conference>
   </Dial>
 </Response>`;
 
-    console.log(`✅ Returning conference TwiML for browser connection to: ${conferenceName}`);
+    console.log(`✅ Returning conference TwiML for browser connection to: ${sanitizedConferenceName}`);
     res.type('text/xml');
     res.send(twiml);
   } catch (error) {

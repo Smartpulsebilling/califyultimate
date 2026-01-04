@@ -9,7 +9,8 @@ import {
   Search, User, Clock, PhoneMissed, PhoneIncoming,
   PhoneOutgoing, MoreVertical, Star, Voicemail,
   MessageSquare, Video, Info, Trash2, Archive,
-  ChevronLeft, Settings, Plus, X, UserPlus, Edit2
+  ChevronLeft, Settings, Plus, X, UserPlus, Edit2,
+  Hash
 } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
 import { Device } from '@twilio/voice-sdk';
@@ -40,6 +41,8 @@ export default function DialerPage() {
   const [showDialpad, setShowDialpad] = useState(true);
   const [showSaveContactModal, setShowSaveContactModal] = useState(false);
   const [saveContactData, setSaveContactData] = useState({ phoneNumber: '', name: '', email: '', notes: '' });
+  const [showInCallKeypad, setShowInCallKeypad] = useState(false);
+  const [dtmfDigits, setDtmfDigits] = useState(''); // Track DTMF digits pressed during call
 
   // Twilio Device state
   const [device, setDevice] = useState(null);
@@ -49,12 +52,25 @@ export default function DialerPage() {
   const deviceInitialized = useRef(false);
   const deviceRef = useRef(null);
 
+  // Refs for resource cleanup (fixes call limit issue)
+  const connectionRef = useRef(null);
+  const durationIntervalRef = useRef(null);
+  const statusIntervalRef = useRef(null);
+  const audioContextRef = useRef(null);
+  const activeOscillatorsRef = useRef([]); // Track active oscillators for cleanup
+  const ringbackIntervalRef = useRef(null); // Track ringback tone interval
+  const ringbackOscillatorsRef = useRef(null); // Track ringback oscillators for cleanup
+
+  // State for device initialization errors
+  const [deviceError, setDeviceError] = useState(null);
+
   // Initialize Twilio Device
   useEffect(() => {
     if (deviceInitialized.current) return;
 
     const initTwilioDevice = async () => {
       try {
+        setDeviceError(null);
         const response = await voiceAPI.getToken();
         if (response.data.success) {
           const { token: twilioToken, identity } = response.data.data;
@@ -66,25 +82,97 @@ export default function DialerPage() {
 
           twilioDevice.on('registered', () => {
             setDeviceReady(true);
+            setDeviceError(null);
           });
 
           twilioDevice.on('error', (error) => {
             console.error('Twilio Device error:', error);
+            setDeviceError(error.message || 'Device error occurred');
+            toast.error(`Phone error: ${error.message || 'Unknown error'}`);
           });
 
           await twilioDevice.register();
           setDevice(twilioDevice);
           deviceRef.current = twilioDevice;
           deviceInitialized.current = true;
+        } else {
+          setDeviceError('Failed to get voice token');
+          toast.error('Failed to initialize phone system');
         }
       } catch (error) {
         console.error('Failed to initialize Twilio Device:', error);
+        setDeviceError(error.message || 'Failed to initialize phone');
+        toast.error('Failed to connect to phone system');
       }
     };
 
     initTwilioDevice();
 
     return () => {
+      // Comprehensive cleanup on unmount
+      // 1. Clear intervals
+      if (durationIntervalRef.current) {
+        clearInterval(durationIntervalRef.current);
+        durationIntervalRef.current = null;
+      }
+      if (statusIntervalRef.current) {
+        clearInterval(statusIntervalRef.current);
+        statusIntervalRef.current = null;
+      }
+
+      // 2. Clean up connection
+      if (connectionRef.current) {
+        try {
+          connectionRef.current.removeAllListeners();
+          connectionRef.current.disconnect();
+        } catch (err) {
+          console.error('Cleanup disconnect error:', err);
+        }
+        connectionRef.current = null;
+      }
+
+      // 3. Stop any active oscillators
+      if (activeOscillatorsRef.current.length > 0) {
+        activeOscillatorsRef.current.forEach(({ osc1, osc2, gainNode }) => {
+          try {
+            osc1.stop(); osc2.stop();
+            osc1.disconnect(); osc2.disconnect();
+            gainNode.disconnect();
+          } catch (e) {
+            // Already stopped
+          }
+        });
+        activeOscillatorsRef.current = [];
+      }
+
+      // 3b. Stop ringback tone if playing
+      if (ringbackIntervalRef.current) {
+        clearInterval(ringbackIntervalRef.current);
+        ringbackIntervalRef.current = null;
+      }
+      if (ringbackOscillatorsRef.current) {
+        try {
+          const { osc1, osc2, gainNode } = ringbackOscillatorsRef.current;
+          osc1.stop(); osc2.stop();
+          osc1.disconnect(); osc2.disconnect();
+          gainNode.disconnect();
+        } catch (e) {
+          // Already stopped
+        }
+        ringbackOscillatorsRef.current = null;
+      }
+
+      // 4. Close AudioContext
+      if (audioContextRef.current && audioContextRef.current.state !== 'closed') {
+        try {
+          audioContextRef.current.close();
+        } catch (err) {
+          console.error('AudioContext close error:', err);
+        }
+        audioContextRef.current = null;
+      }
+
+      // 5. Destroy Twilio device
       if (deviceRef.current && deviceInitialized.current) {
         deviceRef.current.destroy();
         deviceRef.current = null;
@@ -93,27 +181,34 @@ export default function DialerPage() {
     };
   }, []);
 
-  // Load data
+  // Load data with proper error handling
   useEffect(() => {
     const init = async () => {
       setLoading(true);
-      await Promise.all([loadPhoneNumbers(), loadRecentCalls(), loadContacts()]);
-      setLoading(false);
+      try {
+        // Use Promise.allSettled to handle partial failures gracefully
+        const results = await Promise.allSettled([
+          loadPhoneNumbers(),
+          loadRecentCalls(),
+          loadContacts()
+        ]);
+
+        // Check for any rejected promises and log them
+        results.forEach((result, index) => {
+          if (result.status === 'rejected') {
+            const names = ['phone numbers', 'recent calls', 'contacts'];
+            console.error(`Failed to load ${names[index]}:`, result.reason);
+          }
+        });
+      } catch (error) {
+        console.error('Failed to initialize data:', error);
+        toast.error('Failed to load some data');
+      } finally {
+        setLoading(false);
+      }
     };
     init();
   }, []);
-
-  // Cleanup intervals on unmount
-  useEffect(() => {
-    return () => {
-      if (currentCall?.durationIntervalId) {
-        clearInterval(currentCall.durationIntervalId);
-      }
-      if (currentCall?.statusIntervalId) {
-        clearInterval(currentCall.statusIntervalId);
-      }
-    };
-  }, [currentCall]);
 
   const loadPhoneNumbers = async () => {
     try {
@@ -211,6 +306,156 @@ export default function DialerPage() {
     setPhoneNumber(prev => prev.slice(0, -1));
   };
 
+  // Get or create shared AudioContext (prevents resource leak)
+  const getAudioContext = () => {
+    if (!audioContextRef.current || audioContextRef.current.state === 'closed') {
+      audioContextRef.current = new (window.AudioContext || window.webkitAudioContext)();
+    }
+    // Resume if suspended (browser autoplay policy)
+    if (audioContextRef.current.state === 'suspended') {
+      audioContextRef.current.resume();
+    }
+    return audioContextRef.current;
+  };
+
+  // DTMF tone playback for local audio feedback
+  const playDTMFTone = (digit) => {
+    try {
+      const audioContext = getAudioContext();
+      const frequencies = {
+        '1': [697, 1209], '2': [697, 1336], '3': [697, 1477],
+        '4': [770, 1209], '5': [770, 1336], '6': [770, 1477],
+        '7': [852, 1209], '8': [852, 1336], '9': [852, 1477],
+        '*': [941, 1209], '0': [941, 1336], '#': [941, 1477],
+      };
+      const freqPair = frequencies[digit];
+      if (!freqPair) return;
+
+      const gainNode = audioContext.createGain();
+      gainNode.connect(audioContext.destination);
+      gainNode.gain.value = 0.1;
+
+      const osc1 = audioContext.createOscillator();
+      const osc2 = audioContext.createOscillator();
+      osc1.frequency.value = freqPair[0];
+      osc2.frequency.value = freqPair[1];
+      osc1.connect(gainNode);
+      osc2.connect(gainNode);
+      osc1.start();
+      osc2.start();
+
+      // Track oscillators for cleanup on unmount
+      const oscEntry = { osc1, osc2, gainNode };
+      activeOscillatorsRef.current.push(oscEntry);
+
+      setTimeout(() => {
+        try {
+          osc1.stop(); osc2.stop();
+          osc1.disconnect(); osc2.disconnect();
+          gainNode.disconnect();
+        } catch (e) {
+          // Oscillator may already be stopped/disconnected
+        }
+        // Remove from tracking array
+        activeOscillatorsRef.current = activeOscillatorsRef.current.filter(o => o !== oscEntry);
+      }, 100);
+    } catch (error) {
+      console.error('DTMF tone error:', error);
+    }
+  };
+
+  // Ringback tone for outgoing calls (US standard: 440Hz + 480Hz, 2s on, 4s off)
+  const startRingbackTone = () => {
+    if (ringbackIntervalRef.current) return; // Already playing
+
+    const audioContext = getAudioContext();
+
+    const playRingCycle = () => {
+      // US ringback: 440Hz + 480Hz dual tone
+      const osc1 = audioContext.createOscillator();
+      const osc2 = audioContext.createOscillator();
+      const gainNode = audioContext.createGain();
+
+      osc1.frequency.value = 440;
+      osc2.frequency.value = 480;
+      gainNode.gain.value = 0.1; // Keep volume reasonable
+
+      osc1.connect(gainNode);
+      osc2.connect(gainNode);
+      gainNode.connect(audioContext.destination);
+
+      osc1.start();
+      osc2.start();
+
+      ringbackOscillatorsRef.current = { osc1, osc2, gainNode };
+
+      // Stop after 2 seconds (ring duration)
+      setTimeout(() => {
+        try {
+          osc1.stop(); osc2.stop();
+          osc1.disconnect(); osc2.disconnect();
+          gainNode.disconnect();
+        } catch (e) {
+          // Oscillator may already be stopped
+        }
+        ringbackOscillatorsRef.current = null;
+      }, 2000);
+    };
+
+    // Play immediately, then repeat every 6 seconds (2s on, 4s off)
+    playRingCycle();
+    ringbackIntervalRef.current = setInterval(playRingCycle, 6000);
+  };
+
+  const stopRingbackTone = () => {
+    // Clear the interval
+    if (ringbackIntervalRef.current) {
+      clearInterval(ringbackIntervalRef.current);
+      ringbackIntervalRef.current = null;
+    }
+    // Stop any currently playing oscillators
+    if (ringbackOscillatorsRef.current) {
+      try {
+        const { osc1, osc2, gainNode } = ringbackOscillatorsRef.current;
+        osc1.stop(); osc2.stop();
+        osc1.disconnect(); osc2.disconnect();
+        gainNode.disconnect();
+      } catch (e) {
+        // Oscillators may already be stopped
+      }
+      ringbackOscillatorsRef.current = null;
+    }
+  };
+
+  // Send DTMF digit during active call
+  const sendDTMF = (digit) => {
+    if (activeConnection && typeof activeConnection.sendDigits === 'function') {
+      try {
+        // Send DTMF via Twilio (RFC 2833 format)
+        activeConnection.sendDigits(digit);
+
+        // Play local audio feedback
+        playDTMFTone(digit);
+
+        // Update displayed digits (show on screen)
+        setDtmfDigits(prev => {
+          const newDigits = prev + digit;
+          // Keep only last 20 digits for display
+          return newDigits.slice(-20);
+        });
+
+        console.log(`📞 DTMF sent: ${digit}`);
+        toast.success(`Sent: ${digit}`, { duration: 500, icon: '📱' });
+      } catch (error) {
+        console.error('Failed to send DTMF:', error);
+        toast.error('Failed to send keypad tone');
+      }
+    } else {
+      console.warn('No active connection to send DTMF');
+      toast.error('No active call to send digits');
+    }
+  };
+
   // Make call
   const makeCall = async (numberToCall = null) => {
     const targetNumber = numberToCall || phoneNumber;
@@ -219,6 +464,16 @@ export default function DialerPage() {
     if (cleanNumber.length < 10) {
       toast.error('Please enter a valid phone number');
       return;
+    }
+
+    // Prevent duplicate calls - clear any existing intervals first (race condition fix)
+    if (durationIntervalRef.current) {
+      clearInterval(durationIntervalRef.current);
+      durationIntervalRef.current = null;
+    }
+    if (statusIntervalRef.current) {
+      clearInterval(statusIntervalRef.current);
+      statusIntervalRef.current = null;
     }
 
     setCalling(true);
@@ -237,16 +492,70 @@ export default function DialerPage() {
         if (device && deviceReady) {
           try {
             const connection = await device.connect({
-              params: { conferenceName: `call_${callSession.twilioCallSid}` }
+              params: {
+                To: callSession.toNumber,
+                From: callSession.fromNumber,
+                CallSid: callSession.twilioCallSid,
+                conferenceName: `call_${callSession.twilioCallSid}`,
+              },
             });
+
+            // Store connection ref for cleanup
+            connectionRef.current = connection;
             setActiveConnection(connection);
 
+            // Helper to clean up intervals
+            const cleanupIntervals = () => {
+              if (durationIntervalRef.current) {
+                clearInterval(durationIntervalRef.current);
+                durationIntervalRef.current = null;
+              }
+              if (statusIntervalRef.current) {
+                clearInterval(statusIntervalRef.current);
+                statusIntervalRef.current = null;
+              }
+            };
+
+            // Add connection event listeners
+            connection.on('accept', () => {
+              console.log('✅ Call accepted');
+              stopRingbackTone(); // Stop ringback when call is answered
+            });
+
+            connection.on('ringing', () => {
+              console.log('📞 Call ringing');
+              startRingbackTone(); // Start ringback tone when ringing
+            });
+
             connection.on('disconnect', () => {
+              console.log('📞 Call disconnected');
+              stopRingbackTone(); // Stop ringback on disconnect
+              // Clean up intervals BEFORE clearing state
+              cleanupIntervals();
+              // Clean up connection ref
+              connectionRef.current = null;
               setActiveConnection(null);
               setCalling(false);
+              setCurrentCall(null);
+              setDtmfDigits('');
+              setShowInCallKeypad(false);
+            });
+
+            connection.on('error', (error) => {
+              console.error('❌ Call connection error:', error);
+              stopRingbackTone(); // Stop ringback on error
+              toast.error(`Call failed: ${error.message}`);
+              // Clean up intervals and connection
+              cleanupIntervals();
+              connectionRef.current = null;
+              setActiveConnection(null);
+              setCalling(false);
+              setCurrentCall(null);
             });
           } catch (err) {
             console.error('Failed to connect device:', err);
+            toast.error(`Failed to connect: ${err.message}`);
+            setCalling(false);
           }
         }
 
@@ -257,15 +566,15 @@ export default function DialerPage() {
           displayNumber: targetNumber
         });
 
-        // Duration tracker
+        // Duration tracker - store in ref for cleanup
         let duration = 0;
-        const durationInterval = setInterval(() => {
+        durationIntervalRef.current = setInterval(() => {
           duration++;
           setCurrentCall(prev => prev ? { ...prev, duration } : null);
         }, 1000);
 
-        // Status polling
-        const statusInterval = setInterval(async () => {
+        // Status polling - store in ref for cleanup
+        statusIntervalRef.current = setInterval(async () => {
           try {
             const statusRes = await sessionsAPI.getSession(callSession.id);
             if (statusRes.data.success) {
@@ -273,22 +582,26 @@ export default function DialerPage() {
               setCurrentCall(prev => prev ? { ...prev, status: updated.status } : null);
 
               if (['COMPLETED', 'FAILED', 'NO_ANSWER', 'BUSY'].includes(updated.status)) {
-                clearInterval(statusInterval);
-                clearInterval(durationInterval);
+                // Clean up intervals
+                if (durationIntervalRef.current) {
+                  clearInterval(durationIntervalRef.current);
+                  durationIntervalRef.current = null;
+                }
+                if (statusIntervalRef.current) {
+                  clearInterval(statusIntervalRef.current);
+                  statusIntervalRef.current = null;
+                }
                 setCalling(false);
-                if (activeConnection) activeConnection.disconnect();
+                // Disconnect if still connected
+                if (connectionRef.current) {
+                  connectionRef.current.disconnect();
+                }
               }
             }
           } catch (err) {
             console.error('Status poll error:', err);
           }
         }, 3000);
-
-        setCurrentCall(prev => ({
-          ...prev,
-          durationIntervalId: durationInterval,
-          statusIntervalId: statusInterval
-        }));
 
         toast.success('Call initiated');
       }
@@ -302,13 +615,30 @@ export default function DialerPage() {
   const endCall = async () => {
     if (!currentCall) return;
 
-    if (activeConnection) {
-      activeConnection.disconnect();
-      setActiveConnection(null);
+    // Stop ringback tone if playing
+    stopRingbackTone();
+
+    // Clean up intervals FIRST using refs
+    if (durationIntervalRef.current) {
+      clearInterval(durationIntervalRef.current);
+      durationIntervalRef.current = null;
+    }
+    if (statusIntervalRef.current) {
+      clearInterval(statusIntervalRef.current);
+      statusIntervalRef.current = null;
     }
 
-    if (currentCall.durationIntervalId) clearInterval(currentCall.durationIntervalId);
-    if (currentCall.statusIntervalId) clearInterval(currentCall.statusIntervalId);
+    // Clean up connection - remove listeners and disconnect
+    if (connectionRef.current) {
+      try {
+        connectionRef.current.removeAllListeners();
+        connectionRef.current.disconnect();
+      } catch (err) {
+        console.error('Error disconnecting:', err);
+      }
+      connectionRef.current = null;
+    }
+    setActiveConnection(null);
 
     try {
       await sessionsAPI.endSession(currentCall.id, {
@@ -323,6 +653,8 @@ export default function DialerPage() {
     setCurrentCall(null);
     setCalling(false);
     setPhoneNumber('');
+    setDtmfDigits(''); // Clear DTMF digits when call ends
+    setShowInCallKeypad(false); // Hide keypad when call ends
     loadRecentCalls();
   };
 
@@ -561,7 +893,7 @@ export default function DialerPage() {
             </p>
 
             {/* Call Controls */}
-            <div className="flex items-center gap-6">
+            <div className="flex items-center gap-4">
               <button
                 onClick={() => {
                   if (activeConnection) activeConnection.mute(!muted);
@@ -570,13 +902,25 @@ export default function DialerPage() {
                 className={`w-14 h-14 rounded-full flex items-center justify-center transition-colors ${
                   muted ? 'bg-red-500' : 'bg-gray-700 hover:bg-gray-600'
                 }`}
+                title={muted ? 'Unmute' : 'Mute'}
               >
                 {muted ? <MicOff className="w-6 h-6 text-white" /> : <Mic className="w-6 h-6 text-white" />}
               </button>
 
               <button
+                onClick={() => setShowInCallKeypad(!showInCallKeypad)}
+                className={`w-14 h-14 rounded-full flex items-center justify-center transition-colors ${
+                  showInCallKeypad ? 'bg-blue-500' : 'bg-gray-700 hover:bg-gray-600'
+                }`}
+                title="Keypad (for IVR/extensions)"
+              >
+                <Hash className="w-6 h-6 text-white" />
+              </button>
+
+              <button
                 onClick={endCall}
                 className="w-16 h-16 rounded-full bg-red-500 hover:bg-red-600 flex items-center justify-center transition-colors"
+                title="End call"
               >
                 <PhoneOff className="w-7 h-7 text-white" />
               </button>
@@ -586,10 +930,52 @@ export default function DialerPage() {
                 className={`w-14 h-14 rounded-full flex items-center justify-center transition-colors ${
                   speaker ? 'bg-blue-500' : 'bg-gray-700 hover:bg-gray-600'
                 }`}
+                title={speaker ? 'Speaker on' : 'Speaker off'}
               >
                 {speaker ? <Volume2 className="w-6 h-6 text-white" /> : <VolumeX className="w-6 h-6 text-white" />}
               </button>
             </div>
+
+            {/* In-Call Keypad for DTMF (IVR navigation) */}
+            {showInCallKeypad && (
+              <div className="mt-8">
+                {/* DTMF Digits Display */}
+                <div className="mb-4 text-center">
+                  <div className="inline-block bg-[#1a1a1a] border border-gray-700 rounded-lg px-6 py-3 min-w-[200px]">
+                    <p className="text-xs text-gray-500 mb-1">Digits Sent:</p>
+                    <p className="text-2xl font-mono text-green-400 tracking-wider min-h-[32px]">
+                      {dtmfDigits || '—'}
+                    </p>
+                  </div>
+                  {dtmfDigits && (
+                    <button
+                      onClick={() => setDtmfDigits('')}
+                      className="ml-2 text-xs text-gray-500 hover:text-gray-300"
+                    >
+                      Clear
+                    </button>
+                  )}
+                </div>
+                <p className="text-gray-500 text-sm text-center mb-4">Press keys to navigate IVR menus</p>
+                <div className="grid grid-cols-3 gap-3 max-w-xs mx-auto">
+                  {[
+                    { num: '1', sub: '' }, { num: '2', sub: 'ABC' }, { num: '3', sub: 'DEF' },
+                    { num: '4', sub: 'GHI' }, { num: '5', sub: 'JKL' }, { num: '6', sub: 'MNO' },
+                    { num: '7', sub: 'PQRS' }, { num: '8', sub: 'TUV' }, { num: '9', sub: 'WXYZ' },
+                    { num: '*', sub: '' }, { num: '0', sub: '+' }, { num: '#', sub: '' },
+                  ].map(({ num, sub }) => (
+                    <button
+                      key={num}
+                      onClick={() => sendDTMF(num)}
+                      className="h-14 w-14 rounded-full bg-[#1e1e1e] hover:bg-[#2a2a2a] active:bg-blue-500 transition-colors flex flex-col items-center justify-center mx-auto"
+                    >
+                      <span className="text-xl text-white font-light">{num}</span>
+                      {sub && <span className="text-[8px] text-gray-500">{sub}</span>}
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </div>
         ) : selectedCall ? (
           /* Selected Call Details */
@@ -785,10 +1171,18 @@ export default function DialerPage() {
           </button>
 
           {/* Audio Status */}
-          {deviceReady && (
+          {deviceReady && !deviceError && (
             <div className="flex items-center justify-center gap-2 text-xs text-gray-500">
               <div className="w-2 h-2 bg-green-400 rounded-full animate-pulse" />
               Audio ready
+            </div>
+          )}
+
+          {/* Device Error Status */}
+          {deviceError && (
+            <div className="flex items-center justify-center gap-2 text-xs text-red-400 mt-2">
+              <div className="w-2 h-2 bg-red-400 rounded-full" />
+              {deviceError}
             </div>
           )}
 

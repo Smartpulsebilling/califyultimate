@@ -64,10 +64,15 @@ export function AuthProvider({ children }) {
 
         return { success: true };
       }
+      // Handle case where success is false but no error thrown
+      return {
+        success: false,
+        error: response.data?.error || response.data?.message || 'Registration failed',
+      };
     } catch (error) {
       return {
         success: false,
-        error: error.response?.data?.error || 'Registration failed',
+        error: error.response?.data?.error || error.response?.data?.message || 'Registration failed',
       };
     }
   };
@@ -91,10 +96,15 @@ export function AuthProvider({ children }) {
 
         return { success: true };
       }
+      // Handle case where success is false but no error thrown
+      return {
+        success: false,
+        error: response.data?.error || response.data?.message || 'Login failed',
+      };
     } catch (error) {
       return {
         success: false,
-        error: error.response?.data?.error || 'Login failed',
+        error: error.response?.data?.error || error.response?.data?.message || 'Login failed',
       };
     }
   };

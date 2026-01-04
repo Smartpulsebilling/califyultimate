@@ -50,11 +50,15 @@ npm run lint                   # Lint JavaScript files
 ### Database Schema
 Core entities in `backend/prisma/schema.prisma`:
 - **User/Organization**: Multi-tenant authentication and membership
-- **Subscription**: Plan management (FREE, STARTER, PROFESSIONAL, ENTERPRISE)
+- **Subscription**: Plan management (FREE, STARTER, PROFESSIONAL, ENTERPRISE, CUSTOM)
 - **PhoneNumber**: Twilio-backed numbers with assignment tracking
+- **NumberSubscription**: Per-number billing with Stripe subscriptions
 - **CallSession**: AI and manual call records with recording/transcription
 - **Campaign/Lead**: AI dialer campaigns and CRM contacts
-- **Message/Contact/Conversation**: SMS/MMS messaging system
+- **Contact/Conversation/Message**: Google Voice-style 3-panel messaging system
+  - Contact: Unique phone numbers per organization with metadata
+  - Conversation: Thread grouping messages with a contact
+  - Message: Individual SMS/MMS with delivery tracking
 
 ### Backend Structure
 - **Entry Point**: `backend/src/server.ts` - Express app with middleware
@@ -89,6 +93,13 @@ Core entities in `backend/prisma/schema.prisma`:
 - **Receive**: Twilio webhook `POST /api/messages/webhooks/twilio/sms`
 - **Status**: Delivery updates via `POST /api/messages/webhooks/twilio/sms-status`
 
+### Messaging System Architecture
+The system implements a Google Voice-style 3-panel interface:
+1. **Contact Creation**: Automatically created/updated when messages are sent/received
+2. **Conversation Threading**: Each contact has one conversation that groups all messages
+3. **Message Tracking**: Individual SMS/MMS with delivery status (QUEUED → SENT → DELIVERED)
+4. **Organization Isolation**: Contacts use unique constraint on `(organizationId, phoneNumber)`
+
 ## Environment Configuration
 
 ### Backend `.env`
@@ -112,6 +123,10 @@ STRIPE_WEBHOOK_SECRET=whsec_xxxx
 
 # OpenAI
 OPENAI_API_KEY=sk-xxxx
+
+# Rate Limiting (optional)
+RATE_LIMIT_WINDOW_MS=60000          # 1 minute window
+RATE_LIMIT_MAX_REQUESTS=200         # 200 requests per window
 ```
 
 ### Frontend `.env`
@@ -129,14 +144,30 @@ VITE_API_URL=http://localhost:3000/api
 - `TWILIO_TWIML_APP_SID` required for browser-based calling
 - If you get `AccessTokenInvalid (20101)` errors, API Key/Secret may not match Account SID
 
+### Webhook Error Handling
+The system includes comprehensive Twilio A-code error handling in [webhooks.ts](backend/src/routes/webhooks.ts):
+- **Health Check Endpoints**: `/api/webhooks/health` (GET/POST) for connectivity verification
+- **Error Webhook**: `/api/webhooks/twilio/error` logs and maps A-codes to human-readable messages
+- **Common A-codes**:
+  - `11200`: HTTP retrieval failure - webhook URL unreachable (check ngrok/public URL)
+  - `21217`: Phone number not verified - trial account limitation
+  - `31005`: HANGUP - TwiML application not configured correctly
+  - `31108`: Webhook unreachable - use public URL not localhost
+- All errors logged with structured JSON for debugging
+
 ### Stripe Integration
 - **Graceful degradation**: System works without Stripe configured
 - Phone numbers purchasable without payment when Stripe disabled
 - Invalid keys detected by pattern checking (`sk_live_your_` or missing `sk_` prefix)
+- **Dual Subscription System**:
+  - Organization subscriptions: Platform access and usage limits
+  - Number subscriptions: Per-phone-number monthly billing via NumberSubscription model
+  - Phone numbers can be suspended if payment fails (status → SUSPENDED)
 
 ### Rate Limiting
 - **Disabled in development** (`NODE_ENV=development`)
-- **Enabled in production**: 100 requests per 15 minutes per IP
+- **Enabled in production**: 200 requests per minute per IP
+- Webhooks are excluded from rate limiting
 
 ## Production Deployment
 

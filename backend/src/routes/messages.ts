@@ -83,42 +83,71 @@ router.post('/send', authenticate, async (req: Request, res: Response): Promise<
       return;
     }
 
-    // Get or create contact for TO number
-    let contact = await req.db.contact.findFirst({
-      where: {
-        organizationId,
-        phoneNumber: to,
-      },
-    });
-
-    if (!contact) {
-      contact = await req.db.contact.create({
-        data: {
+    // Get or create contact for TO number (using upsert to prevent race conditions)
+    let contact;
+    try {
+      contact = await req.db.contact.upsert({
+        where: {
+          organizationId_phoneNumber: {
+            organizationId,
+            phoneNumber: to,
+          },
+        },
+        update: {}, // No updates needed, just return existing
+        create: {
           organizationId,
           createdById: userId,
           phoneNumber: to,
         },
       });
-      console.log(`✅ Auto-created contact for ${to}`);
+    } catch (upsertError: any) {
+      // Fallback to findFirst if upsert fails (e.g., unique constraint race)
+      contact = await req.db.contact.findFirst({
+        where: { organizationId, phoneNumber: to },
+      });
+      if (!contact) throw upsertError;
     }
 
-    // Get or create conversation
-    let conversation = conversationId
-      ? await req.db.conversation.findFirst({
-          where: { id: conversationId, organizationId },
-        })
-      : await req.db.conversation.findFirst({
+    // Get or create conversation (using upsert to prevent race conditions)
+    let conversation;
+    if (conversationId) {
+      conversation = await req.db.conversation.findFirst({
+        where: { id: conversationId, organizationId },
+      });
+    } else {
+      try {
+        // Try to find existing first, then create if not found
+        conversation = await req.db.conversation.findFirst({
           where: { contactId: contact.id, organizationId },
         });
 
+        if (!conversation) {
+          conversation = await req.db.conversation.create({
+            data: {
+              organizationId,
+              contactId: contact.id,
+            },
+          });
+          console.log(`✅ Auto-created conversation for ${contact.phoneNumber}`);
+        }
+      } catch (createError: any) {
+        // Handle race condition - if create fails due to duplicate, fetch existing
+        if (createError.code === 'P2002') {
+          conversation = await req.db.conversation.findFirst({
+            where: { contactId: contact.id, organizationId },
+          });
+        }
+        if (!conversation) throw createError;
+      }
+    }
+
+    // Final null check for conversation
     if (!conversation) {
-      conversation = await req.db.conversation.create({
-        data: {
-          organizationId,
-          contactId: contact.id,
-        },
+      res.status(500).json({
+        success: false,
+        message: 'Failed to create or find conversation',
       });
-      console.log(`✅ Auto-created conversation for ${contact.phoneNumber}`);
+      return;
     }
 
     // Send SMS via Twilio
