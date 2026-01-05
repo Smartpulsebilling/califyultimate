@@ -135,7 +135,7 @@ router.post('/manual', async (req: Request, res: Response): Promise<void> => {
         const twilioPromise = twilioService.makeCall({
           to: validatedNumber,
           from: fromPhoneNumber,
-          url: `${process.env.TWILIO_WEBHOOK_URL}/call`,
+          url: `${process.env.TWILIO_WEBHOOK_URL}/call?sessionId=${session.id}`,
           statusCallback: `${process.env.TWILIO_WEBHOOK_URL}/status`,
           statusCallbackEvent: ['initiated', 'ringing', 'answered', 'completed'],
           machineDetection: undefined, // Disable machine detection for manual calls to prevent audio delays

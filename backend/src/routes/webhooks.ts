@@ -203,6 +203,8 @@ function mapTwilioStatusToCallStatus(twilioStatus: string): string {
 router.post('/twilio/call', async (req: Request, res: Response): Promise<void> => {
   try {
     const { CallSid, From, To, Direction } = req.body;
+    // Get sessionId from query params - this ensures browser and destination use same conference
+    const sessionId = req.query.sessionId as string;
 
     // Validate required CallSid parameter
     if (!CallSid) {
@@ -213,10 +215,13 @@ router.post('/twilio/call', async (req: Request, res: Response): Promise<void> =
 
     console.log(`📞 Call webhook triggered: ${CallSid}`);
     console.log(`📞 From: ${From}, To: ${To}, Direction: ${Direction}`);
+    console.log(`📞 SessionId from query: ${sessionId}`);
 
-    // Sanitize CallSid for conference name (only alphanumeric and hyphens)
-    const sanitizedCallSid = CallSid.replace(/[^a-zA-Z0-9-]/g, '_');
-    const conferenceName = `call_${sanitizedCallSid}`;
+    // Use sessionId for conference name to ensure browser and destination join SAME conference
+    // Fallback to CallSid for backwards compatibility
+    const conferenceId = sessionId || CallSid;
+    const sanitizedConferenceId = conferenceId.replace(/[^a-zA-Z0-9-]/g, '_');
+    const conferenceName = `conf_${sanitizedConferenceId}`;
 
     // Add destination to conference room
     // The browser client (agent) will join the same conference via Twilio Device

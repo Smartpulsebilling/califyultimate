@@ -79,11 +79,29 @@ export default function DialerPage() {
           const twilioDevice = new Device(twilioToken, {
             logLevel: 'warn',
             codecPreferences: ['opus', 'pcmu'],
+            // Enable audio features
+            allowIncomingWhileBusy: false,
+            edge: 'ashburn', // Use closest edge location
           });
 
-          twilioDevice.on('registered', () => {
+          // Set up audio - ensure proper device selection
+          twilioDevice.audio.incoming(true); // Enable incoming audio
+          twilioDevice.audio.outgoing(true); // Enable outgoing audio
+
+          twilioDevice.on('registered', async () => {
             setDeviceReady(true);
             setDeviceError(null);
+
+            // Log available audio devices for debugging
+            try {
+              const devices = await navigator.mediaDevices.enumerateDevices();
+              const audioInputs = devices.filter(d => d.kind === 'audioinput');
+              const audioOutputs = devices.filter(d => d.kind === 'audiooutput');
+              console.log('🎤 Audio inputs:', audioInputs.map(d => d.label || d.deviceId));
+              console.log('🔊 Audio outputs:', audioOutputs.map(d => d.label || d.deviceId));
+            } catch (e) {
+              console.log('Could not enumerate audio devices:', e);
+            }
           });
 
           twilioDevice.on('error', (error) => {
@@ -523,6 +541,36 @@ export default function DialerPage() {
     }
   };
 
+  // Force cleanup any existing calls on the device
+  const forceCleanupExistingCalls = () => {
+    // Disconnect any existing connection ref
+    if (connectionRef.current) {
+      try {
+        connectionRef.current.removeAllListeners();
+        connectionRef.current.disconnect();
+        console.log('🧹 Cleaned up connectionRef');
+      } catch (e) {
+        console.log('connectionRef cleanup error:', e);
+      }
+      connectionRef.current = null;
+    }
+
+    // CRITICAL: Use disconnectAll() to disconnect ALL calls on the Device
+    // This is the correct method for Twilio Voice SDK 2.x
+    if (deviceRef.current) {
+      try {
+        deviceRef.current.disconnectAll();
+        console.log('🧹 Called device.disconnectAll()');
+      } catch (e) {
+        console.log('Device disconnectAll error:', e);
+      }
+    }
+
+    // Reset state
+    setActiveConnection(null);
+    callInProgressRef.current = false;
+  };
+
   // Make call
   const makeCall = async (numberToCall = null) => {
     const targetNumber = numberToCall || phoneNumber;
@@ -539,12 +587,8 @@ export default function DialerPage() {
       return;
     }
 
-    // Check if there's already an active connection
-    if (connectionRef.current) {
-      console.log('⚠️ Active connection exists, ignoring');
-      toast.error('A call is already active');
-      return;
-    }
+    // Force cleanup any stale calls before starting new one
+    forceCleanupExistingCalls();
 
     // Lock immediately to prevent double-clicks
     callInProgressRef.current = true;
@@ -586,7 +630,9 @@ export default function DialerPage() {
                 To: callSession.toNumber,
                 From: callSession.fromNumber,
                 CallSid: callSession.twilioCallSid,
-                conferenceName: `call_${callSession.twilioCallSid}`,
+                // CRITICAL: Use session.id for conference name to match webhook
+                // This ensures browser and destination phone join the SAME conference
+                conferenceName: `conf_${callSession.id}`,
               },
             });
 
@@ -724,17 +770,8 @@ export default function DialerPage() {
       statusIntervalRef.current = null;
     }
 
-    // Clean up connection - remove listeners and disconnect
-    if (connectionRef.current) {
-      try {
-        connectionRef.current.removeAllListeners();
-        connectionRef.current.disconnect();
-      } catch (err) {
-        console.error('Error disconnecting:', err);
-      }
-      connectionRef.current = null;
-    }
-    setActiveConnection(null);
+    // Force cleanup ALL calls on device (not just connectionRef)
+    forceCleanupExistingCalls();
 
     try {
       await sessionsAPI.endSession(currentCall.id, {
