@@ -1,239 +1,94 @@
-# Deploy SmartPulseBilling.com - Quick Guide
+# 🚀 Deploy to smartpulsebilling.com
 
-## Server Details
-- **Domain:** smartpulsebilling.com
-- **IP:** 151.241.228.160
-- **Location:** France
-- **Password:** Jg6+Ji%su8 (change immediately!)
-- **OS:** Ubuntu 24.04
+**Live URL:** https://smartpulsebilling.com  
+**Time:** 30 minutes
 
----
+## Quick Steps
 
-## DNS Records - VERIFY THESE!
+1. Push to GitHub (5 min)
+2. Deploy on Render.com (15 min)
+3. Connect domain (10 min)
+4. Update Twilio webhooks (5 min)
 
-Make sure these A records are added to your domain:
+## Step 1: GitHub Setup
 
-```
-Type: A
-Name: @
-Value: 151.241.228.160
-TTL: 3600
-
-Type: A
-Name: www
-Value: 151.241.228.160
-TTL: 3600
-```
-
-Check DNS propagation at: https://dnschecker.org
-
----
-
-## DEPLOYMENT (3 Simple Steps)
-
-### Step 1: Connect to VPS
-
-Open PowerShell:
-```powershell
-ssh root@151.241.228.160
-```
-Password: `Jg6+Ji%su8`
-
-**IMPORTANT: Change password immediately:**
 ```bash
-passwd
-```
-
----
-
-### Step 2: Upload Deployment Script
-
-In a **NEW PowerShell window** on your Windows machine:
-
-```powershell
 cd c:\Users\hp\Desktop\aidialer
-scp deployment/deploy-smartpulsebilling.sh root@151.241.228.160:/root/
+
+# Create repo at: https://github.com/new
+# Then run:
+git remote set-url origin https://github.com/YOUR_USERNAME/califyultimate.git
+git push -u origin main
 ```
 
----
+## Step 2: Render Deployment
 
-### Step 3: Run Deployment
+### A) Create Database
+- Go to https://render.com
+- New + → PostgreSQL
+- Name: califyultimate-db
+- Copy Internal Database URL
 
-Back in your SSH session:
+### B) Deploy Backend
+- New + → Web Service
+- Connect GitHub repo
+- Root Directory: `backend`
+- Build: `npm install && npx prisma generate && npm run build`
+- Start: `npx prisma migrate deploy && node dist/server.js`
 
-```bash
-chmod +x /root/deploy-smartpulsebilling.sh
-bash /root/deploy-smartpulsebilling.sh
+**Environment Variables:**
+```
+NODE_ENV=production
+DATABASE_URL=<from database>
+JWT_SECRET=<random string>
+CORS_ORIGIN=https://smartpulsebilling.com
+TWILIO_ACCOUNT_SID=ACxxxxx
+TWILIO_AUTH_TOKEN=xxxxx
+TWILIO_PHONE_NUMBER=+1xxxxx
+TWILIO_WEBHOOK_URL=https://api.smartpulsebilling.com
+TWILIO_TWIML_APP_SID=APxxxxx
+OPENAI_API_KEY=sk-xxxxx
 ```
 
-The script will:
-1. Install all required software (Node.js, PostgreSQL, Nginx, etc.)
-2. Configure database and firewall
-3. Pause and ask you to upload files
-4. Configure and deploy your application
-5. Set up SSL certificate
+### C) Deploy Frontend
+- New + → Static Site
+- Same repo
+- Root Directory: `frontend`
+- Build: `npm install && npm run build`
+- Publish: `dist`
+- Env: `VITE_API_URL=https://api.smartpulsebilling.com/api`
 
-**When prompted to upload files**, open a NEW PowerShell window and run:
+## Step 3: Connect Domain
 
-```powershell
-cd c:\Users\hp\Desktop\aidialer
-scp -r backend root@151.241.228.160:/var/www/aidialer/
-scp -r frontend root@151.241.228.160:/var/www/aidialer/
-scp -r deployment root@151.241.228.160:/var/www/aidialer/
+### In Render:
+1. Backend → Settings → Custom Domain → `api.smartpulsebilling.com`
+2. Frontend → Settings → Custom Domain → `smartpulsebilling.com`
+
+### In DNS (your domain registrar):
+```
+CNAME  api  califyultimate-backend.onrender.com
+CNAME  @    califyultimate-frontend.onrender.com
 ```
 
-Then press Enter in the SSH session to continue.
+Wait 10-60 min for DNS propagation.
 
----
+## Step 4: Twilio Webhooks
 
-## After Deployment
+Update at https://console.twilio.com:
 
-Your app will be live at:
-- **https://smartpulsebilling.com**
-- **https://www.smartpulsebilling.com**
+- Voice: `https://api.smartpulsebilling.com/api/webhooks/twilio/call`
+- Status: `https://api.smartpulsebilling.com/api/webhooks/twilio/status`
+- SMS: `https://api.smartpulsebilling.com/api/messages/webhooks/twilio/sms`
 
-### Update Twilio Webhooks
+## ✅ Test
 
-Go to your Twilio Console and update:
-- **Voice URL:** `https://smartpulsebilling.com/api/webhooks/twilio/call`
-- **Status Callback:** `https://smartpulsebilling.com/api/webhooks/twilio/status`
+- https://smartpulsebilling.com (frontend)
+- https://api.smartpulsebilling.com/api/webhooks/health (backend)
 
----
+## Done! 🎉
 
-## Verify Deployment
+Your app is live. Sign up, make calls, send SMS!
 
-Check if everything is running:
+**Cost:** Free tier or $14/month for production
 
-```bash
-# Check PM2 status
-pm2 status
-
-# View logs
-pm2 logs califyultimate-backend --lines 20
-
-# Check Nginx
-systemctl status nginx
-
-# Test backend
-curl http://localhost:3000/api/health
-
-# Check SSL certificate
-certbot certificates
-```
-
----
-
-## Useful Commands
-
-```bash
-# View live logs
-pm2 logs califyultimate-backend
-
-# Restart application
-pm2 restart califyultimate-backend
-
-# Check Nginx errors
-tail -f /var/log/nginx/error.log
-
-# Restart Nginx
-systemctl restart nginx
-
-# Renew SSL certificate
-certbot renew
-
-# Check firewall status
-ufw status
-
-# Connect to database
-sudo -u postgres psql califyultimate
-```
-
----
-
-## Database Info
-
-```
-Database: califyultimate
-User: califyuser
-Password: CalifySecure2025!
-Host: localhost
-Port: 5432
-```
-
----
-
-## Troubleshooting
-
-### Can't connect to VPS
-```powershell
-# Test connection
-ping 151.241.228.160
-```
-
-### Backend won't start
-```bash
-pm2 logs califyultimate-backend
-cd /var/www/aidialer/backend
-cat .env  # Check configuration
-```
-
-### SSL certificate fails
-- Make sure DNS records point to 151.241.228.160
-- Wait 30 minutes for DNS to propagate
-- Check: `nslookup smartpulsebilling.com`
-
-### Website shows Nginx default page
-```bash
-# Check if frontend is built
-ls -la /var/www/aidialer/frontend/dist
-
-# Reload Nginx
-nginx -t
-systemctl reload nginx
-```
-
-### Database connection errors
-```bash
-# Check PostgreSQL is running
-systemctl status postgresql
-
-# Test database connection
-sudo -u postgres psql -c "SELECT version();"
-```
-
----
-
-## Alternative: One-Command Deploy
-
-If you prefer to run everything at once, you can use this single command after connecting to the VPS:
-
-```bash
-curl -s https://raw.githubusercontent.com/yourusername/aidialer/main/deployment/deploy-smartpulsebilling.sh | bash
-```
-
-(Note: This requires the script to be in a public repository)
-
----
-
-## Security Notes
-
-1. **Change the root password immediately** after first login
-2. **JWT_SECRET** is automatically generated during deployment
-3. **Database password** is set to `CalifySecure2025!` - consider changing it
-4. **Firewall** is configured to only allow SSH, HTTP, and HTTPS
-5. **SSL certificate** is automatically renewed by Certbot
-
----
-
-## Need Help?
-
-If you encounter any issues:
-
-1. Check the logs: `pm2 logs califyultimate-backend`
-2. Check Nginx logs: `tail -f /var/log/nginx/error.log`
-3. Verify DNS: `nslookup smartpulsebilling.com`
-4. Test backend directly: `curl http://localhost:3000/api/health`
-
----
-
-**Your app should be live at: https://smartpulsebilling.com**
+See DEPLOYMENT_STATUS.md for detailed guide.
