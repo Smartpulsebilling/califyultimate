@@ -16,13 +16,16 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ### Backend (from `backend/` directory)
 ```bash
 npm run dev                    # Start development server with hot reload
-npm run build                  # Build TypeScript to dist/
+npm run build                  # Build TypeScript to dist/ (runs prisma generate first)
 npm start                      # Run production build
 npm run prisma:generate        # Generate Prisma client
 npm run prisma:migrate         # Run database migrations
 npx prisma migrate dev         # Create and apply new migration
-npx prisma studio              # Open Prisma Studio GUI
-npm test                       # Run tests
+npx prisma studio              # Open Prisma Studio GUI (http://localhost:5555)
+npm test                       # Run all tests with Jest
+npm test -- --watch            # Run tests in watch mode
+npm test -- path/to/test.ts    # Run a single test file
+npm test -- -t "test name"     # Run tests matching pattern
 npm run lint                   # Lint TypeScript files
 ```
 
@@ -35,10 +38,37 @@ npm run lint                   # Lint JavaScript files
 ```
 
 ### Quick Start
-1. Start PostgreSQL database
-2. Run backend: `cd backend && npm run dev`
-3. Run frontend: `cd frontend && npm run dev`
-4. Access UI at http://localhost:5173, API at http://localhost:3000
+1. **Set up PostgreSQL database**:
+   ```bash
+   # Install PostgreSQL from https://www.postgresql.org/download/
+   createdb califyultimate
+   # Or on Windows: CREATE DATABASE califyultimate; in psql
+   ```
+2. **Set up backend**:
+   ```bash
+   cd backend
+   npm install
+   cp .env.example .env  # Edit .env with your credentials
+   npx prisma generate   # Generate Prisma client
+   npx prisma migrate dev  # Run database migrations
+   npm run dev           # Start backend server
+   ```
+3. **Set up frontend** (in new terminal):
+   ```bash
+   cd frontend
+   npm install
+   cp .env.example .env  # Set VITE_API_URL=http://localhost:3000/api
+   npm run dev           # Start Vite dev server
+   ```
+4. **Access**: UI at http://localhost:5173, API at http://localhost:3000
+
+### Database Management
+```bash
+npx prisma studio              # Open Prisma Studio GUI (http://localhost:5555)
+npx prisma migrate reset       # Reset database (WARNING: deletes all data)
+npx prisma db push             # Push schema changes without migration
+npx prisma db seed             # Run seed scripts (if configured)
+```
 
 ## Architecture
 
@@ -71,6 +101,8 @@ Core entities in `backend/prisma/schema.prisma`:
 - **State**: Zustand for state management
 - **API**: `frontend/src/services/api.js` - Axios with JWT interceptors
 - **Context**: `frontend/src/context/AuthContext.jsx` - Authentication state
+- **Proxy**: Vite automatically forwards `/api/*` requests to `http://localhost:3000` (configured in [vite.config.js](frontend/vite.config.js))
+- **Styling**: Tailwind CSS purges unused styles in production builds
 
 ## Key Integration Flows
 
@@ -171,14 +203,32 @@ The system includes comprehensive Twilio A-code error handling in [webhooks.ts](
 
 ## Production Deployment
 
-**VPS Details:**
-- Domain: smartpulsebilling.com
-- IP: 151.241.228.160
-- Project Path: `/var/www/aidialer`
-- PM2 Process: `califyultimate-backend`
-- SSH Key: `~/.ssh/id_rsa_vps`
+**See [DEPLOYMENT.md](DEPLOYMENT.md) for comprehensive deployment guide to multiple platforms.**
 
-**Deploy Commands:**
+### Quick Deploy Options
+
+1. **Render.com** (Recommended - Easiest):
+   - Free tier with PostgreSQL included
+   - Auto-deploys from GitHub
+   - Configuration: [render.yaml](render.yaml)
+   - Steps: Sign up → New Blueprint → Select repo → Deploy
+
+2. **Railway.app** (Great for Backend):
+   - Easy PostgreSQL setup
+   - Configuration: [railway.json](railway.json)
+   - Deploy backend, then use Vercel for frontend
+
+3. **Vercel** (Frontend Only):
+   - Best React performance
+   - Configuration: [vercel.json](vercel.json)
+   - Requires backend deployed elsewhere
+
+### Old VPS Deployment (Legacy)
+**Note: VPS at 151.241.228.160 is currently unreachable. See DEPLOYMENT.md for modern alternatives.**
+
+<details>
+<summary>VPS Manual Deploy Commands (if VPS is restored)</summary>
+
 ```bash
 ssh -i ~/.ssh/id_rsa_vps root@151.241.228.160
 cd /var/www/aidialer
@@ -186,6 +236,128 @@ git pull origin main
 cd backend && npm install && npx prisma migrate deploy && npx prisma generate
 pm2 restart califyultimate-backend
 cd ../frontend && npm install && npm run build
+```
+
+- Domain: smartpulsebilling.com
+- IP: 151.241.228.160
+- Project Path: `/var/www/aidialer`
+- PM2 Process: `califyultimate-backend`
+</details>
+
+## Build Process
+
+### Backend Build
+The backend build requires Prisma client generation first:
+1. `npx prisma generate` - Generates TypeScript types from schema.prisma
+2. `tsc` - Compiles TypeScript to JavaScript in dist/ directory
+3. Combined automatically in `npm run build` script
+
+### Frontend Build
+1. Vite bundles React app with optimizations (tree-shaking, minification)
+2. Output in `frontend/dist/` directory
+3. Environment variables prefixed with `VITE_` are embedded at build time
+4. Tailwind CSS purges unused styles for smaller bundle size
+
+## Troubleshooting
+
+### Webhook Testing with ngrok
+Twilio webhooks require a public URL. Use ngrok for local development:
+```bash
+# Install ngrok from https://ngrok.com/download
+ngrok http 3000
+
+# Copy HTTPS URL (e.g., https://abc123.ngrok-free.app)
+# Update backend/.env:
+TWILIO_WEBHOOK_URL=https://abc123.ngrok-free.app
+
+# Restart backend server
+cd backend && npm run dev
+```
+
+### Database Issues
+- **Connection refused**: Check PostgreSQL is running
+  ```bash
+  # Windows: Check Services for "PostgreSQL"
+  # Mac: brew services list
+  # Linux: systemctl status postgresql
+  ```
+- **Migration conflicts**: Reset database (WARNING: deletes all data)
+  ```bash
+  npx prisma migrate reset
+  ```
+- **Schema out of sync**: Regenerate and migrate
+  ```bash
+  npx prisma generate && npx prisma migrate dev
+  ```
+- **Can't create database**: Ensure PostgreSQL user has CREATEDB permission
+
+### Twilio Issues
+- **AccessTokenInvalid (20101)**:
+  - Verify `TWILIO_ACCOUNT_SID` matches your API Key's Account SID
+  - Check `TWILIO_TWIML_APP_SID` is correctly configured
+  - Regenerate Twilio API keys if needed
+- **Webhook errors (11200 - HTTP retrieval failure)**:
+  - Ensure ngrok URL is publicly accessible (test with curl/browser)
+  - Verify `TWILIO_WEBHOOK_URL` has no trailing slash
+  - Check backend server is running
+- **Trial account limitations**:
+  - Can only call **verified phone numbers** (verify at console.twilio.com)
+  - Limited SMS/MMS capabilities
+  - Upgrade to paid account for production use
+- **No audio in calls**:
+  - Check browser microphone permissions
+  - Verify Twilio Device SDK initialized correctly
+  - Review browser console for WebRTC errors
+
+### Frontend Issues
+- **API requests failing (CORS)**:
+  - Verify `CORS_ORIGIN=http://localhost:5173` in backend/.env
+  - Check Vite proxy in [frontend/vite.config.js](frontend/vite.config.js)
+- **White screen / blank page**:
+  - Check browser console for errors
+  - Verify `VITE_API_URL` is set in frontend/.env
+  - Clear browser cache and localStorage
+- **Hot reload not working**:
+  - Restart Vite dev server
+  - Check file watchers aren't exhausted (increase limit on Linux)
+
+### Stripe Issues
+- **Payment failures**:
+  - Verify `STRIPE_SECRET_KEY` format (starts with `sk_test_` or `sk_live_`)
+  - Check Stripe dashboard for webhook events
+  - Ensure webhook secret matches `STRIPE_WEBHOOK_SECRET`
+- **Graceful degradation**:
+  - System works without Stripe configured
+  - Phone numbers can be purchased without payment (development only)
+
+## Logging and Debugging
+
+### Backend Logging
+- **Winston logger** configured in [backend/src/server.ts](backend/src/server.ts)
+- Log levels: `error`, `warn`, `info`, `debug`
+- Twilio webhooks log full payloads for debugging
+- Check console output for structured JSON logs
+
+### Frontend Debugging
+- **React DevTools**: Install browser extension from https://react.dev/learn/react-developer-tools
+- **Network tab**: Monitor API calls and responses (check Authorization headers)
+- **Console errors**: Look for Twilio SDK initialization issues
+- **Zustand DevTools**: Enable in store configuration for state inspection
+
+### Common Debug Commands
+```bash
+# View backend logs in real-time
+cd backend && npm run dev | grep ERROR
+
+# Test Twilio webhook locally
+curl -X POST http://localhost:3000/api/webhooks/health
+
+# Check database connections
+npx prisma studio  # Visual database browser
+
+# Verify environment variables loaded
+# Backend: Add console.log(process.env.TWILIO_ACCOUNT_SID) in server.ts
+# Frontend: Add console.log(import.meta.env.VITE_API_URL) in main.jsx
 ```
 
 ## Common Tasks
